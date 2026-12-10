@@ -109,9 +109,7 @@ describe('OmniFocus.evaluate', () => {
 
     const exit = await runWith(
       cli.layer,
-      Effect.flatMap(OmniFocus, (of) =>
-        of.evaluate('echo', 'say "hi"\n', Schema.String)
-      )
+      OmniFocus.use((of) => of.evaluate('echo', 'say "hi"\n', Schema.String))
     )
 
     expect(exit).toEqual(Exit.succeed('say "hi"\n'))
@@ -128,7 +126,7 @@ describe('OmniFocus.evaluate', () => {
 
     const exit = await runWith(
       cli.layer,
-      Effect.flatMap(OmniFocus, (of) =>
+      OmniFocus.use((of) =>
         Effect.forEach(
           ['a', 'b', 'c'],
           (s) => of.evaluate('echo', s, Schema.String),
@@ -146,7 +144,7 @@ describe('OmniFocus.evaluate', () => {
 
     const exit = await runWith(
       cli.layer,
-      Effect.flatMap(OmniFocus, (of) =>
+      OmniFocus.use((of) =>
         of.evaluate('snapshot', 'x', Schema.String, '20 millis')
       )
     )
