@@ -534,14 +534,15 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
   omni
 ) => {
   const { Completed, Dropped } = Task.Status
-  const effectiveState = (t: OFTask) =>
-    t.taskStatus === Completed
-      ? 'completed'
-      : t.taskStatus === Dropped || t.effectiveDropDate !== null
-        ? 'dropped'
-        : t.effectiveCompletedDate === null
-          ? 'open'
-          : 'completed'
+  const effectiveState = (t: OFTask) => {
+    if (t.taskStatus === Completed) {
+      return 'completed'
+    }
+    if (t.taskStatus === Dropped || t.effectiveDropDate !== null) {
+      return 'dropped'
+    }
+    return t.effectiveCompletedDate === null ? 'open' : 'completed'
+  }
   const isOpen = (t: OFTask) => effectiveState(t) === 'open'
 
   const memo = <R>(compute: (t: OFTask) => R) => {
@@ -581,7 +582,7 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
         `OmniFocus does not list "${t.name}" (id ${t.id.primaryKey}) among the remaining tasks in "${parent.name}", so its order is unknown.`
       )
     }
-    const before = at > 0 ? open[at - 1] : undefined
+    const before = open[at - 1]
     if (sequential && before !== undefined) {
       return [before.id.primaryKey]
     }
@@ -648,7 +649,7 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
           availability: availability(t, predecessorIds),
         }
       }),
-    tracked: [...new Set(args.trackedTaskIds ?? [])].map((id) => {
+    tracked: [...new Set(args.trackedTaskIds)].map((id) => {
       const t = Task.byIdentifier(id)
       return { id, status: t === null ? 'notFound' : effectiveState(t) }
     }),

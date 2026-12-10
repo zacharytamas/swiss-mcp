@@ -362,6 +362,17 @@ const SNAPSHOT = JSON.stringify({
 
 const strange = `Call "Dad" about Zoë's \\ backslash\nsecond line 🎉`
 
+const scheduled = (id: string, predecessorIds: string[]) => ({
+  id,
+  name: id,
+  kind: 'action',
+  estimatedMinutes: null,
+  effectiveDeferDate: '2026-11-02T06:00:00.000Z',
+  effectiveDueDate: null,
+  predecessorIds,
+  availability: { blocked: false, reasons: [] },
+})
+
 describe('OmniFocus tools over MCP', () => {
   test('tools/list marks what each tool does and tells clients the local date format', async () => {
     const reply = await request('tools/list', {})
@@ -479,16 +490,6 @@ describe('OmniFocus tools over MCP', () => {
   })
 
   test('omnifocus_schedule_snapshot sends what to track and returns the snapshot OmniFocus answered', async () => {
-    const scheduled = (id: string, predecessorIds: string[]) => ({
-      id,
-      name: id,
-      kind: 'action',
-      estimatedMinutes: null,
-      effectiveDeferDate: '2026-11-02T06:00:00.000Z',
-      effectiveDueDate: null,
-      predecessorIds,
-      availability: { blocked: false, reasons: [] },
-    })
     const snapshot = {
       tasks: [scheduled('t1', []), scheduled('t2', ['t1'])],
       tracked: [],
@@ -499,7 +500,8 @@ describe('OmniFocus tools over MCP', () => {
       {},
       { reply: JSON.stringify(snapshot) }
     )
-    expect((await sent()).args).toEqual({})
+    const { args: plainArgs } = await sent()
+    expect(plainArgs).toEqual({})
     expect(all.result?.structuredContent).toEqual(snapshot)
 
     const tracked = [
@@ -511,7 +513,8 @@ describe('OmniFocus tools over MCP', () => {
       { trackedTaskIds: ['t1', 'gone'] },
       { reply: JSON.stringify({ ...snapshot, tracked }) }
     )
-    expect((await sent()).args).toEqual({ trackedTaskIds: ['t1', 'gone'] })
+    const { args: trackedArgs } = await sent()
+    expect(trackedArgs).toEqual({ trackedTaskIds: ['t1', 'gone'] })
     expect(withTracked.result?.structuredContent).toEqual({
       ...snapshot,
       tracked,

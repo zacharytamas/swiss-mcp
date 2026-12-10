@@ -425,7 +425,7 @@ export type ScheduleSnapshotParams = typeof ScheduleSnapshotParams.Type
 
 const Instant = Schema.String.check(
   Schema.isPattern(
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/,
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u,
     { message: 'must be an ISO 8601 instant such as 2026-10-27T05:00:00.000Z' }
   )
 )

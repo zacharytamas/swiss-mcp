@@ -848,21 +848,22 @@ describe('findTasks', () => {
   })
 })
 
+const snap = (args: ScheduleSnapshotParams = {}) =>
+  Schema.decodeUnknownSync(ScheduleSnapshot)(
+    evaluate(scheduleSnapshot, args, ScheduleSnapshot)
+  )
+
+const row = (task: { id: { primaryKey: string } }) =>
+  snap().tasks.find((t) => t.id === task.id.primaryKey)
+const order = () => {
+  const rows = snap().tasks
+  const nameOf = new Map(rows.map((t) => [t.id, t.name]))
+  return rows.map((t) => [t.name, t.predecessorIds.map((id) => nameOf.get(id))])
+}
+const withId = (id: string, fields: Parameters<typeof existing>[0] = {}) =>
+  existing({ id: { primaryKey: id }, name: id, ...fields })
+
 describe('scheduleSnapshot', () => {
-  const snap = (args: ScheduleSnapshotParams = {}) =>
-    Schema.decodeUnknownSync(ScheduleSnapshot)(
-      evaluate(scheduleSnapshot, args, ScheduleSnapshot)
-    )
-  const row = (task: { id: { primaryKey: string } }) =>
-    snap().tasks.find((t) => t.id === task.id.primaryKey)
-  const order = () => {
-    const { tasks } = snap()
-    const names = new Map(tasks.map((t) => [t.id, t.name]))
-    return tasks.map((t) => [
-      t.name,
-      t.predecessorIds.map((id) => names.get(id)),
-    ])
-  }
   type Fields = Parameters<typeof existing>[0]
   const rootOf = (of: typeof housekeeping, fields: Fields = {}) =>
     existing({
@@ -926,10 +927,11 @@ describe('scheduleSnapshot', () => {
   })
 
   test('a single-actions project orders nothing, even with a sequential flag', () => {
-    const lists = rootOf({
-      ...project('lists', 'Lists'),
-      containsSingletonActions: true,
-    })
+    const lists = rootOf(
+      Object.assign(project('lists', 'Lists'), {
+        containsSingletonActions: true,
+      })
+    )
     inside(lists, 'Milk')
     inside(lists, 'Bread')
 
@@ -1003,9 +1005,9 @@ describe('scheduleSnapshot', () => {
     const laundry = existing({ name: 'Laundry', taskStatus: Status.Blocked })
     existing({ name: 'Wash', parent: laundry })
 
-    const { tasks } = snap()
+    const rows = snap().tasks
 
-    expect(tasks.map((t) => [t.name, t.availability])).toEqual([
+    expect(rows.map((t) => [t.name, t.availability])).toEqual([
       ['Fix brakes', { blocked: true, reasons: ['onHold'] }],
       ['Stretch', { blocked: true, reasons: ['onHold'] }],
       ['Run', { blocked: true, reasons: ['onHold'] }],
@@ -1022,8 +1024,6 @@ describe('scheduleSnapshot', () => {
   })
 
   test('tracked answers once for each id, in the order given, by its own or inherited state, and leaves tasks alone', () => {
-    const withId = (id: string, fields: Fields = {}) =>
-      existing({ id: { primaryKey: id }, name: id, ...fields })
     withId('open', { taskStatus: Status.Blocked })
     withId('done', { taskStatus: Status.Completed, completed: true })
     withId('gave-up', { taskStatus: Status.Dropped })
@@ -1089,7 +1089,7 @@ describe('scheduleSnapshot', () => {
   test('lists every remaining action with no cap, and an empty database is an empty snapshot', () => {
     expect(snap()).toEqual({ tasks: [], tracked: [] })
 
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < 150; i += 1) {
       existing({ name: `Task ${i}` })
     }
 
