@@ -1,0 +1,24 @@
+import { defineConfig } from 'oxlint'
+import core from 'ultracite/oxlint/core'
+
+export default defineConfig({
+  env: core.env,
+  extends: [core],
+  ignorePatterns: core.ignorePatterns,
+  jsPlugins: ['./lint/location-plugin.js', './lint/effect-plugin.js'],
+  rules: {
+    'location/schema-location': 'error',
+    'location/error-location': 'error',
+    'effect/no-gen-wrapper': 'error',
+  },
+  options: {
+    typeAware: true,
+  },
+  overrides: [
+    {
+      // Effect error classes extend `Schema.TaggedError<X>()(...)`, which this rule misreads as a throw; its autofix inserts a breaking `new`.
+      files: ['src/*-errors.ts'],
+      rules: { 'unicorn/throw-new-error': 'off' },
+    },
+  ],
+})
