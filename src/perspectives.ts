@@ -1,4 +1,4 @@
-import { Predicate, Result, Schema } from 'effect'
+import { absurd, Predicate, Result, Schema } from 'effect'
 import {
   RawRule,
   RawRules,
@@ -131,43 +131,46 @@ interface Compiled {
   readonly remaining: boolean
 }
 
+const aggregate = (
+  aggregation: Aggregation,
+  parts: readonly Compiled[]
+): Result.Result<Compiled, string> => {
+  switch (aggregation) {
+    // Measured: an all with no rules left matches every task.
+    case 'all': {
+      return Result.succeed({
+        test: (task, tagged) => parts.every((p) => p.test(task, tagged)),
+        remaining: parts.some((p) => p.remaining),
+      })
+    }
+    case 'any': {
+      return parts.length === 0
+        ? Result.fail(
+            'it has an any group with no rules left to apply, and what OmniFocus shows for that has not been measured'
+          )
+        : Result.succeed({
+            test: (task, tagged) => parts.some((p) => p.test(task, tagged)),
+            remaining: parts.every((p) => p.remaining),
+          })
+    }
+    case 'none': {
+      // Measured: a none with no rules left matches no task.
+      const test: Test =
+        parts.length === 0
+          ? () => false
+          : (task, tagged) => !parts.some((p) => p.test(task, tagged))
+      return Result.succeed({ test, remaining: false })
+    }
+    default: {
+      return absurd(aggregation)
+    }
+  }
+}
+
 // A tag rule matches a task tagged with that tag or any tag nested under it. Tag ids that no longer exist are dropped,
 // and a tag rule left with none is ignored (undefined), as OmniFocus does.
 const compiler = (tags: readonly RuleTag[]) => {
   const exists = new Set(tags.map((t) => t.id))
-
-  const aggregate = (
-    aggregation: Aggregation,
-    parts: readonly Compiled[]
-  ): Result.Result<Compiled, string> => {
-    switch (aggregation) {
-      // Measured: an all with no rules left matches every task.
-      case 'all': {
-        return Result.succeed({
-          test: (task, tagged) => parts.every((p) => p.test(task, tagged)),
-          remaining: parts.some((p) => p.remaining),
-        })
-      }
-      case 'any': {
-        return parts.length === 0
-          ? Result.fail(
-              'it has an any group with no rules left to apply, and what OmniFocus shows for that has not been measured'
-            )
-          : Result.succeed({
-              test: (task, tagged) => parts.some((p) => p.test(task, tagged)),
-              remaining: parts.every((p) => p.remaining),
-            })
-      }
-      case 'none': {
-        // Measured: a none with no rules left matches no task.
-        const test: Test =
-          parts.length === 0
-            ? () => false
-            : (task, tagged) => !parts.some((p) => p.test(task, tagged))
-        return Result.succeed({ test, remaining: false })
-      }
-    }
-  }
 
   const compile = (rule: Rule): Result.Result<Compiled | undefined, string> => {
     switch (rule._tag) {
@@ -221,6 +224,9 @@ const compiler = (tags: readonly RuleTag[]) => {
         }
         return aggregate(rule.aggregation, parts)
       }
+      default: {
+        return absurd(rule)
+      }
     }
   }
 
@@ -269,7 +275,11 @@ export const perspectiveFilter = (
       return known
     }
     const ids: string[] = []
-    for (let at: string | null | undefined = id; at; at = parents.get(at)) {
+    for (
+      let at: string | null | undefined = id;
+      typeof at === 'string' && at !== '';
+      at = parents.get(at)
+    ) {
       if (ids.includes(at)) {
         break
       }

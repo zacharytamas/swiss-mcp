@@ -302,7 +302,7 @@ export const Hours = Schema.Finite.check(
   Schema.isBetween({ minimum: 0, maximum: 24 * 90 })
 )
 export const Since = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/, { message: 'must be YYYY-MM-DD' })
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u, { message: 'must be YYYY-MM-DD' })
 )
   .annotate({ description: 'Earliest day to include, YYYY-MM-DD, inclusive.' })
   .check(

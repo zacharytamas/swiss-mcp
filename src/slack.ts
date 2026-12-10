@@ -2,6 +2,7 @@ import { parse } from '@nkootstra/block-kit/mrkdwn'
 import type { InlineNode, MrkdwnNode } from '@nkootstra/block-kit/mrkdwn'
 
 import {
+  absurd,
   Clock,
   Config,
   Context,
@@ -57,6 +58,20 @@ const MENTION_SCAN_LIMIT = 1000
 
 type Params = Record<string, string | number | boolean | undefined>
 
+const apiErrorMessage = (
+  method: string,
+  code: string,
+  needed: string | undefined
+) => {
+  if (code === 'missing_scope') {
+    return `${method} needs the ${needed ?? 'unknown'} scope. Add it under User Token Scopes in the Slack app settings and reinstall the app.`
+  }
+  if (code === 'ratelimited') {
+    return `${method} is still rate limited after ${MAX_RATE_LIMIT_RETRIES} retries; try again in a minute.`
+  }
+  return `${method} failed: ${code}`
+}
+
 export class SlackApi extends Context.Service<
   SlackApi,
   {
@@ -98,7 +113,7 @@ export class SlackApi extends Context.Service<
         const failed = (message: string) =>
           new SlackRequestFailed({ method, message: `${method}: ${message}` })
 
-        for (let attempt = 0; ; attempt++) {
+        for (let attempt = 0; ; attempt += 1) {
           const res = yield* Effect.tryPromise({
             try: async () =>
               await fetch(`${base}/${method}`, {
@@ -132,12 +147,7 @@ export class SlackApi extends Context.Service<
             return yield* new SlackApiError({
               method,
               code,
-              message:
-                code === 'missing_scope'
-                  ? `${method} needs the ${envelope.needed ?? 'unknown'} scope. Add it under User Token Scopes in the Slack app settings and reinstall the app.`
-                  : code === 'ratelimited'
-                    ? `${method} is still rate limited after ${MAX_RATE_LIMIT_RETRIES} retries; try again in a minute.`
-                    : `${method} failed: ${code}`,
+              message: apiErrorMessage(method, code, envelope.needed),
             })
           }
           return yield* Schema.decodeUnknownEffect(response)(json).pipe(
@@ -153,8 +163,9 @@ export class SlackApi extends Context.Service<
   )
 }
 
-const TS = /^\d+\.\d+$/
-const PERMALINK = /\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})/
+const TS = /^\d+\.\d+$/u
+const PERMALINK =
+  /\/archives\/(?<channel>[A-Z0-9]+)\/p(?<seconds>\d{10})(?<micros>\d{6})/u
 // Errors users.info and conversations.info document for an ID that is wrong or hidden from this user.
 const PER_ID_ERRORS: ReadonlySet<string> = new Set([
   'user_not_found',
@@ -171,6 +182,12 @@ const defined = <T extends Record<string, unknown>>(
     [K in keyof T]?: Exclude<T[K], undefined>
   }
 
+// Slack sends "" for a field nobody filled in, so an empty string counts as absent.
+const firstNonEmpty = (...values: readonly (string | null | undefined)[]) =>
+  values.find((v): v is string => typeof v === 'string' && v !== '')
+
+type Via = (typeof Mention.Type)['via'][number]
+
 export const parsePermalink = (
   link: string
 ): { channel: string; ts: string; threadTs?: string } | undefined => {
@@ -183,7 +200,7 @@ export const parsePermalink = (
   return {
     channel,
     ts: `${seconds}.${micros}`,
-    ...(threadTs ? { threadTs } : {}),
+    ...(threadTs === null || threadTs === '' ? {} : { threadTs }),
   }
 }
 
@@ -198,20 +215,30 @@ const kindOf = (c: {
   readonly is_im?: boolean | undefined
   readonly is_mpim?: boolean | undefined
   readonly is_private?: boolean | undefined
-}): ChannelRef['kind'] =>
-  c.is_im ? 'dm' : c.is_mpim ? 'group_dm' : c.is_private ? 'private' : 'channel'
+}): ChannelRef['kind'] => {
+  if (c.is_im === true) {
+    return 'dm'
+  }
+  if (c.is_mpim === true) {
+    return 'group_dm'
+  }
+  return c.is_private === true ? 'private' : 'channel'
+}
 
 type Nodes = readonly MrkdwnNode[]
 const text = (value: string): InlineNode => ({ type: 'text', value })
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>' }
 const decoded = (s: string) =>
-  s.replaceAll(/&(amp|lt|gt);/g, (m, name: string) => ENTITIES[name] ?? m)
+  s.replaceAll(
+    /&(?<name>amp|lt|gt);/gu,
+    (m, name: string) => ENTITIES[name] ?? m
+  )
 // Slack auto-links URLs even inside code and shows them as their label, so code keeps every other `<…>` as written
 // but shows a link the way Slack draws it. Only a raw `<` starts a link; an escaped `&lt;` is text the user typed.
 const unlinked = (code: string) =>
   code.replaceAll(
-    /<((?:https?|mailto):[^<>|]*)(?:\|([^<>]*))?>/g,
-    (_, url: string, label?: string) => label ?? url.replace(/^mailto:/, '')
+    /<(?<url>(?:https?|mailto):[^<>|]*)(?:\|(?<label>[^<>]*))?>/gu,
+    (_, url: string, label?: string) => label ?? url.replace(/^mailto:/u, '')
   )
 const settledInline = (node: InlineNode): InlineNode => {
   switch (node.type) {
@@ -249,28 +276,28 @@ const settledInline = (node: InlineNode): InlineNode => {
     case 'emoji': {
       return node
     }
+    default: {
+      return absurd(node)
+    }
   }
 }
 const settled = (node: MrkdwnNode): MrkdwnNode => {
-  switch (node.type) {
-    case 'preformatted': {
-      return { ...node, value: decoded(unlinked(node.value)) }
-    }
-    case 'quote': {
-      return { ...node, children: node.children.map(settledInline) }
-    }
-    default: {
-      return settledInline(node)
-    }
+  if (node.type === 'preformatted') {
+    return { ...node, value: decoded(unlinked(node.value)) }
   }
+  if (node.type === 'quote') {
+    return { ...node, children: node.children.map(settledInline) }
+  }
+  return settledInline(node)
 }
 // `parse` decodes entities inside code before anything can tell `<` from `&lt;`. Doubling every entity first leaves
 // its decoding pass undoing only the doubling, so `unlinked` sees raw `<` only where Slack put a real token. A `&gt;`
 // that opens a line stays single, since that is the quote marker the parser has to see.
 const parsed = (s: string): Nodes =>
   parse(
-    s.replaceAll(/(^|\n)((?:&gt;)+)|&(?=(?:amp|lt|gt);)/g, (m, _nl, quote) =>
-      quote === undefined ? '&amp;' : m
+    s.replaceAll(
+      /(?:^|\n)(?<quote>(?:&gt;)+)|&(?=(?:amp|lt|gt);)/gu,
+      (m, quote) => (quote === undefined ? '&amp;' : m)
     ),
     { verbatim: true }
   ).children.map(settled)
@@ -303,24 +330,36 @@ const inline = new Map<string, (e: RawBlock) => Nodes>([
     'link',
     (e) => {
       const label = typeof e.text === 'string' ? e.text : undefined
-      if (!e.url) {
+      if (e.url === undefined || e.url === '') {
         return literal(label)
       }
       const node: MrkdwnNode = { type: 'link', url: e.url }
-      if (label) {
+      if (label !== undefined && label !== '') {
         node.children = [text(label)]
       }
       return [node]
     },
   ],
-  ['user', (e) => (e.user_id ? [{ type: 'user', id: e.user_id }] : [])],
+  [
+    'user',
+    (e) =>
+      e.user_id === undefined || e.user_id === ''
+        ? []
+        : [{ type: 'user', id: e.user_id }],
+  ],
   [
     'channel',
-    (e) => (e.channel_id ? [{ type: 'channel', id: e.channel_id }] : []),
+    (e) =>
+      e.channel_id === undefined || e.channel_id === ''
+        ? []
+        : [{ type: 'channel', id: e.channel_id }],
   ],
   [
     'usergroup',
-    (e) => (e.usergroup_id ? [{ type: 'usergroup', id: e.usergroup_id }] : []),
+    (e) =>
+      e.usergroup_id === undefined || e.usergroup_id === ''
+        ? []
+        : [{ type: 'usergroup', id: e.usergroup_id }],
   ],
   [
     'broadcast',
@@ -329,7 +368,13 @@ const inline = new Map<string, (e: RawBlock) => Nodes>([
         ? [{ type: 'broadcast', range: e.range }]
         : [],
   ],
-  ['emoji', (e) => (e.name ? [{ type: 'emoji', name: e.name }] : [])],
+  [
+    'emoji',
+    (e) =>
+      e.name === undefined || e.name === ''
+        ? []
+        : [{ type: 'emoji', name: e.name }],
+  ],
   ['date', dateOf],
   ['raw_text', (e) => textOf(e.text) ?? []],
   [
@@ -352,16 +397,16 @@ const styled = (style: RawBlock['style'], nodes: Nodes): Nodes => {
     return nodes
   }
   let out: readonly InlineNode[] = nodes
-  if (style.code && out.every((n) => n.type === 'text')) {
+  if (style.code === true && out.every((n) => n.type === 'text')) {
     out = [{ type: 'code', value: out.map((n) => n.value).join('') }]
   }
-  if (style.strike) {
+  if (style.strike === true) {
     out = [{ type: 'strike', children: [...out] }]
   }
-  if (style.italic) {
+  if (style.italic === true) {
     out = [{ type: 'italic', children: [...out] }]
   }
-  if (style.bold) {
+  if (style.bold === true) {
     out = [{ type: 'bold', children: [...out] }]
   }
   return out
@@ -378,7 +423,18 @@ const richText = (e: RawBlock): Nodes => {
 }
 
 const image = (e: RawBlock): Nodes | undefined =>
-  e.alt_text ? [text(`[image: ${e.alt_text}]`)] : undefined
+  e.alt_text === undefined || e.alt_text === ''
+    ? undefined
+    : [text(`[image: ${e.alt_text}]`)]
+
+const contextPart = (e: RawBlock): Nodes | undefined => {
+  if (e.type === 'image') {
+    return image(e)
+  }
+  return typeof e.text === 'string'
+    ? textOf({ type: e.type, text: e.text })
+    : undefined
+}
 
 const join = (parts: readonly (Nodes | undefined)[], sep: string): Nodes =>
   parts
@@ -397,12 +453,7 @@ const blockText = new Map<string, (b: RawBlock) => Nodes | undefined>([
     'context',
     (b) => {
       const parts = (b.elements ?? []).flatMap((e) => {
-        const nodes =
-          e.type === 'image'
-            ? image(e)
-            : typeof e.text === 'string'
-              ? textOf({ type: e.type, text: e.text })
-              : undefined
+        const nodes = contextPart(e)
         return nodes && nodes.length > 0 ? [nodes] : []
       })
       return parts.flatMap((nodes, i) =>
@@ -414,9 +465,9 @@ const blockText = new Map<string, (b: RawBlock) => Nodes | undefined>([
   [
     'video',
     (b) =>
-      b.title
-        ? [text('[video: '), ...(textOf(b.title) ?? []), text(']')]
-        : undefined,
+      b.title === undefined || b.title === ''
+        ? undefined
+        : [text('[video: '), ...(textOf(b.title) ?? []), text(']')],
   ],
   ['rich_text', richText],
   [
@@ -456,7 +507,7 @@ const trimmed = (nodes: Nodes): Nodes =>
 const markupOf = (
   m: Pick<RawMessage, 'text' | 'blocks' | 'attachments' | 'files'>
 ): Nodes[] => {
-  if (m.text) {
+  if (typeof m.text === 'string' && m.text !== '') {
     return [parsed(m.text)]
   }
   return [
@@ -464,7 +515,7 @@ const markupOf = (
     ...(m.attachments ?? []).map((a) => {
       const content = [
         ...[a.author_name, a.pretext, a.title, a.text].flatMap((s) =>
-          s ? [parsed(s)] : []
+          typeof s === 'string' && s !== '' ? [parsed(s)] : []
         ),
         ...(a.fields ?? []).flatMap((f) => {
           const parts = [f.title, f.value].filter((s): s is string =>
@@ -473,22 +524,77 @@ const markupOf = (
           const nodes = parts.length ? parsed(parts.join(': ')) : []
           return nodes.length ? [nodes] : []
         }),
-        ...(a.footer ? [parsed(a.footer)] : []),
+        ...(typeof a.footer === 'string' && a.footer !== ''
+          ? [parsed(a.footer)]
+          : []),
         ...blocksText(a.blocks).filter(
           (nodes): nodes is Nodes => nodes !== undefined
         ),
       ]
       const body = join(content, '\n')
-      return body.length ? body : a.fallback ? parsed(a.fallback) : []
+      if (body.length > 0) {
+        return body
+      }
+      return typeof a.fallback === 'string' && a.fallback !== ''
+        ? parsed(a.fallback)
+        : []
     }),
     ...(m.files ?? []).map((f): Nodes => [
       text(
-        `[${f.mimetype?.startsWith('image/') ? 'image' : 'file'}: ${f.name ?? f.title ?? 'untitled'}]`
+        `[${f.mimetype?.startsWith('image/') === true ? 'image' : 'file'}: ${f.name ?? f.title ?? 'untitled'}]`
       ),
     ]),
   ]
     .filter((nodes): nodes is Nodes => nodes !== undefined && !blank(nodes))
     .map(trimmed)
+}
+
+const permalinkFor = (
+  base: string,
+  channelId: string,
+  ts: string,
+  threadTs?: string
+) =>
+  `${base}archives/${channelId}/p${ts.replace('.', '')}${
+    threadTs !== undefined && threadTs !== '' && threadTs !== ts
+      ? `?thread_ts=${threadTs}&cid=${channelId}`
+      : ''
+  }`
+
+const scanKey = (channelId: string, threadTs: string | undefined) =>
+  threadTs === undefined || threadTs === ''
+    ? channelId
+    : `${channelId}/${threadTs}`
+
+const walk = function* walk(nodes: Nodes): Generator<MrkdwnNode> {
+  for (const node of nodes) {
+    yield node
+    if ('children' in node && node.children !== undefined) {
+      yield* walk(node.children)
+    }
+  }
+}
+
+const isBlock = (n: MrkdwnNode | undefined) =>
+  n?.type === 'preformatted' || n?.type === 'quote'
+
+const groupMention = (label: string | undefined, handle: string) => {
+  if (label === undefined || label === '') {
+    return `@${handle}`
+  }
+  return label.startsWith('@') ? label : `@${label}`
+}
+
+const emojiText = (name: string, skinTone: number | undefined) =>
+  skinTone === undefined || skinTone === 0
+    ? `:${name}:`
+    : `:${name}::skin-tone-${skinTone}:`
+
+const linkText = (url: string, label: string | undefined) => {
+  if (url.startsWith('mailto:')) {
+    return firstNonEmpty(label) ?? url.slice('mailto:'.length)
+  }
+  return label === undefined || label === '' ? url : `[${label}](${url})`
 }
 
 const make = Effect.gen(function* make() {
@@ -507,15 +613,19 @@ const make = Effect.gen(function* make() {
     const info: UserInfo = {
       id: u.id,
       name:
-        u.profile.display_name || u.profile.real_name || u.real_name || u.name,
+        firstNonEmpty(
+          u.profile.display_name,
+          u.profile.real_name,
+          u.real_name
+        ) ?? u.name,
       handle: u.name,
       isBot: u.is_bot ?? false,
       deleted: u.deleted ?? false,
       ...defined({
-        realName: u.profile.real_name || u.real_name || undefined,
-        title: u.profile.title || undefined,
-        email: u.profile.email || undefined,
-        timezone: u.tz || undefined,
+        realName: firstNonEmpty(u.profile.real_name, u.real_name),
+        title: firstNonEmpty(u.profile.title),
+        email: firstNonEmpty(u.profile.email),
+        timezone: firstNonEmpty(u.tz),
       }),
     }
     users.set(id, info)
@@ -556,13 +666,15 @@ const make = Effect.gen(function* make() {
       id: c.id,
       kind,
       name:
-        c.is_im && c.user ? `@${yield* userName(c.user)}` : (c.name ?? c.id),
+        c.is_im === true && c.user !== undefined && c.user !== ''
+          ? `@${yield* userName(c.user)}`
+          : (c.name ?? c.id),
       archived: c.is_archived ?? false,
       ...defined({
         dmWith: c.user,
         members: c.num_members,
-        topic: c.topic?.value || undefined,
-        purpose: c.purpose?.value || undefined,
+        topic: firstNonEmpty(c.topic?.value),
+        purpose: firstNonEmpty(c.purpose?.value),
       }),
     }
     channels.set(id, info)
@@ -571,7 +683,7 @@ const make = Effect.gen(function* make() {
 
   const channelRef = (id: string) =>
     channel(id).pipe(
-      Effect.map(({ id, name, kind }): ChannelRef => ({ id, name, kind }))
+      Effect.map((c): ChannelRef => ({ id: c.id, name: c.name, kind: c.kind }))
     )
 
   const allUsergroups = Effect.gen(function* allUsergroups() {
@@ -591,15 +703,6 @@ const make = Effect.gen(function* make() {
     }))
     return usergroups
   })
-
-  const walk = function* (nodes: Nodes): Generator<MrkdwnNode> {
-    for (const node of nodes) {
-      yield node
-      if ('children' in node && node.children) {
-        yield* walk(node.children)
-      }
-    }
-  }
 
   const render = Effect.fn('Slack.render')(function* render(
     parts: readonly Nodes[]
@@ -669,11 +772,7 @@ const make = Effect.gen(function* make() {
           return `#${node.label ?? channelNames.get(node.id) ?? node.id}`
         }
         case 'usergroup': {
-          return node.label
-            ? node.label.startsWith('@')
-              ? node.label
-              : `@${node.label}`
-            : `@${handle(node.id)}`
+          return groupMention(node.label, handle(node.id))
         }
         case 'broadcast': {
           return `@${node.range}`
@@ -682,20 +781,17 @@ const make = Effect.gen(function* make() {
           return node.fallback
         }
         case 'emoji': {
-          return `:${node.name}:${node.skinTone ? `:skin-tone-${node.skinTone}:` : ''}`
+          return emojiText(node.name, node.skinTone)
         }
         case 'link': {
-          const label = node.children?.map(show).join('')
-          if (node.url.startsWith('mailto:')) {
-            return label || node.url.slice('mailto:'.length)
-          }
-          return label ? `[${label}](${node.url})` : node.url
+          return linkText(node.url, node.children?.map(show).join(''))
+        }
+        default: {
+          return absurd(node)
         }
       }
     }
     // `parse` drops the line break on each side of a fence or quote, so it comes back between it and its neighbours.
-    const isBlock = (n: MrkdwnNode | undefined) =>
-      n?.type === 'preformatted' || n?.type === 'quote'
     return parts
       .map((part) =>
         part
@@ -709,18 +805,6 @@ const make = Effect.gen(function* make() {
       .join('\n')
   })
 
-  const permalinkFor = (
-    base: string,
-    channelId: string,
-    ts: string,
-    threadTs?: string
-  ) =>
-    `${base}archives/${channelId}/p${ts.replace('.', '')}${
-      threadTs && threadTs !== ts
-        ? `?thread_ts=${threadTs}&cid=${channelId}`
-        : ''
-    }`
-
   const fromRaw = Effect.fn('Slack.fromRaw')(function* fromRaw(
     raw: RawMessage,
     ref: ChannelRef
@@ -730,7 +814,9 @@ const make = Effect.gen(function* make() {
     return {
       channel: ref,
       ts: raw.ts,
-      ...(raw.thread_ts ? { threadTs: raw.thread_ts } : {}),
+      ...(raw.thread_ts === undefined || raw.thread_ts === ''
+        ? {}
+        : { threadTs: raw.thread_ts }),
       author: {
         id: authorId,
         name: authorId
@@ -740,7 +826,9 @@ const make = Effect.gen(function* make() {
       fromMe: authorId === myId,
       text: yield* render(markupOf(raw)),
       permalink: permalinkFor(url, ref.id, raw.ts, raw.thread_ts),
-      ...(raw.reply_count ? { replyCount: raw.reply_count } : {}),
+      ...(raw.reply_count === undefined || raw.reply_count === 0
+        ? {}
+        : { replyCount: raw.reply_count }),
       ...(raw.reactions
         ? {
             reactions: raw.reactions.map((r) => ({
@@ -767,7 +855,7 @@ const make = Effect.gen(function* make() {
     return {
       channel: { id: m.channel.id, name, kind },
       ts: m.ts,
-      ...(threadTs ? { threadTs } : {}),
+      ...(threadTs === undefined || threadTs === '' ? {} : { threadTs }),
       author: {
         id: authorId,
         name: authorId ? yield* userName(authorId) : (m.username ?? 'unknown'),
@@ -788,13 +876,13 @@ const make = Effect.gen(function* make() {
     const matches: RawSearchMatch[] = []
     let total = 0
     let seen = 0
-    for (let page = 1; matches.length < limit && page <= 100; page++) {
+    for (let page = 1; matches.length < limit && page <= 100; page += 1) {
       const res = yield* api.call(
         'search.messages',
         { query, count: 100, page, sort, sort_dir: 'desc' },
         SearchMessages
       )
-      total = res.messages.total
+      ;({ total } = res.messages)
       seen += res.messages.matches.length
       matches.push(...res.messages.matches.filter(keep))
       if (res.messages.matches.length === 0 || seen >= total) {
@@ -820,9 +908,9 @@ const make = Effect.gen(function* make() {
         MessagePage
       )
       out.push(...res.messages)
-      cursor = res.response_metadata?.next_cursor || undefined
+      cursor = firstNonEmpty(res.response_metadata?.next_cursor)
       hasMore = res.has_more ?? cursor !== undefined
-    } while (cursor && out.length < max)
+    } while (cursor !== undefined && out.length < max)
     out.sort((a, b) => Number(a.ts) - Number(b.ts))
     return { messages: out, hasMore }
   })
@@ -835,16 +923,16 @@ const make = Effect.gen(function* make() {
     { channel: string; ts?: string | undefined; threadTs?: string | undefined },
     SlackInputInvalid
   > {
-    if (p.permalink) {
-      const parsed = parsePermalink(p.permalink)
-      if (!parsed) {
+    if (p.permalink !== undefined && p.permalink !== '') {
+      const located = parsePermalink(p.permalink)
+      if (!located) {
         return yield* new SlackInputInvalid({
           message: `Not a Slack message permalink: ${p.permalink}. Expected …/archives/<channel>/p<16 digits>.`,
         })
       }
-      return parsed
+      return located
     }
-    if (!p.channel) {
+    if (p.channel === undefined || p.channel === '') {
       return yield* new SlackInputInvalid({
         message: 'Pass either permalink, or channel (and ts where needed).',
       })
@@ -871,7 +959,7 @@ const make = Effect.gen(function* make() {
     return {
       channel: ref,
       threadTs,
-      messages: yield* Effect.forEach(messages, (m) => fromRaw(m, ref)),
+      messages: yield* Effect.all(messages.map((m) => fromRaw(m, ref))),
       hasMore,
     }
   })
@@ -889,7 +977,7 @@ const make = Effect.gen(function* make() {
     )
     return {
       channel: ref,
-      messages: yield* Effect.forEach(messages, (m) => fromRaw(m, ref)),
+      messages: yield* Effect.all(messages.map((m) => fromRaw(m, ref))),
       hasMore,
     }
   })
@@ -906,7 +994,9 @@ const make = Effect.gen(function* make() {
     yield* Effect.forEach(
       ids,
       (raw) => {
-        const id = raw.replaceAll(/^[<@#!]+|>$/g, '').replace(/^subteam\^/, '')
+        const id = raw
+          .replaceAll(/^[<@#!]+|>$/gu, '')
+          .replace(/^subteam\^/u, '')
         // Only answers about this one ID mark it unresolved. Auth, scope, rate-limit and transport failures would
         // repeat for every ID, so they fail the whole call.
         const unresolved = (e: SlackError) =>
@@ -916,13 +1006,13 @@ const make = Effect.gen(function* make() {
                 result.unresolved.push({ id: raw, error: e.message })
               })
             : Effect.fail(e)
-        if (/^[UW]/.test(id)) {
+        if (/^[UW]/u.test(id)) {
           return user(id).pipe(
             Effect.tap((u) => Effect.sync(() => result.users.push(u))),
             Effect.catch(unresolved)
           )
         }
-        if (/^[CGD]/.test(id)) {
+        if (/^[CGD]/u.test(id)) {
           return channel(id).pipe(
             Effect.tap((c) => Effect.sync(() => result.channels.push(c))),
             Effect.catch(unresolved)
@@ -933,7 +1023,9 @@ const make = Effect.gen(function* make() {
             Effect.flatMap((gs) => {
               const g = gs.find((x) => x.id === id)
               return g
-                ? Effect.sync(() => void result.usergroups.push(g))
+                ? Effect.sync(() => {
+                    result.usergroups.push(g)
+                  })
                 : unresolved(
                     new SlackInputInvalid({
                       message: 'no user group with this ID',
@@ -971,17 +1063,20 @@ const make = Effect.gen(function* make() {
     // One conversation per thread, and one per channel for top-level messages.
     const groups = new Map<string, Message[]>()
     for (const m of mine) {
-      const key = m.threadTs ? `${m.channel.id}/${m.threadTs}` : m.channel.id
+      const key =
+        m.threadTs === undefined || m.threadTs === ''
+          ? m.channel.id
+          : `${m.channel.id}/${m.threadTs}`
       groups.set(key, [...(groups.get(key) ?? []), m])
     }
 
     const conversations = yield* Effect.forEach(
       [...groups.values()],
       (group) =>
-        Effect.gen(function* conversations() {
+        Effect.gen(function* readConversation() {
           const first = group.at(-1) ?? group[0]
           if (!first) {
-            return
+            return null
           }
           // A capped read can drop some of my own messages, so the ones search found are merged back in, and
           // `complete` says whether anything else was left out.
@@ -992,11 +1087,11 @@ const make = Effect.gen(function* make() {
                 byTs.set(m.ts, m)
               }
             }
-            return [...byTs.values()].sort(
+            return [...byTs.values()].toSorted(
               (a, b) => Number(a.ts) - Number(b.ts)
             )
           }
-          if (first.threadTs) {
+          if (first.threadTs !== undefined && first.threadTs !== '') {
             const thread = yield* readThread(
               first.channel.id,
               first.threadTs,
@@ -1031,7 +1126,7 @@ const make = Effect.gen(function* make() {
     )
     return {
       me: { id, name },
-      conversations: conversations.filter((c) => c !== undefined),
+      conversations: conversations.filter((c) => c !== null),
     }
   })
 
@@ -1048,12 +1143,16 @@ const make = Effect.gen(function* make() {
       const myUser = yield* user(myId)
       const names = input.names ?? [
         ...new Set(
-          [myUser.realName?.split(' ')[0], myUser.handle].filter((n) => !!n)
+          [myUser.realName?.split(' ')[0], myUser.handle].filter(
+            (n) => n !== undefined && n !== ''
+          )
         ),
       ]
 
       const groups = yield* allUsergroups.pipe(
-        Effect.map((gs) => gs.filter((g) => g.members?.includes(myId))),
+        Effect.map((gs) =>
+          gs.filter((g) => g.members?.includes(myId) === true)
+        ),
         Effect.catchTag('SlackApiError', (e) =>
           Effect.sync(() => {
             notes.push(`User-group mentions were not checked. ${e.message}`)
@@ -1061,7 +1160,7 @@ const make = Effect.gen(function* make() {
           })
         )
       )
-      const queries: { via: 'direct' | 'group' | 'name'; query: string }[] = [
+      const queries: { via: Via; query: string }[] = [
         { via: 'direct', query: `<@${myId}>` },
         ...groups.map((g) => ({
           via: 'group' as const,
@@ -1070,10 +1169,7 @@ const make = Effect.gen(function* make() {
         ...names.map((n) => ({ via: 'name' as const, query: `"${n}"` })),
       ]
 
-      const found = new Map<
-        string,
-        { via: Set<string>; match: RawSearchMatch }
-      >()
+      const found = new Map<string, { via: Set<Via>; match: RawSearchMatch }>()
       const now = (yield* Clock.currentTimeMillis) / 1000
       const oldEnough = (m: RawSearchMatch) =>
         m.user !== myId && now - Number(m.ts) >= input.minAgeHours * 3600
@@ -1086,24 +1182,26 @@ const make = Effect.gen(function* make() {
         )
         for (const match of matches) {
           const key = `${match.channel.id}/${match.ts}`
-          const hit = found.get(key) ?? { via: new Set<string>(), match }
+          const hit = found.get(key) ?? { via: new Set<Via>(), match }
           hit.via.add(via)
           found.set(key, hit)
         }
       }
 
       const candidates = [...found.values()]
-        .sort((a, b) => Number(b.match.ts) - Number(a.match.ts))
+        .toSorted((a, b) => Number(b.match.ts) - Number(a.match.ts))
         .slice(0, input.limit)
 
       // Each scan starts at the earliest mention it has to cover, so a thread or channel is read once however many
       // mentions it holds.
-      const scanKey = (channelId: string, threadTs: string | undefined) =>
-        threadTs ? `${channelId}/${threadTs}` : channelId
       const earliest = new Map<string, string>()
       const noteEarliest = (key: string, ts: string) => {
         const current = earliest.get(key)
-        if (!current || Number(ts) < Number(current)) {
+        if (
+          current === undefined ||
+          current === '' ||
+          Number(ts) < Number(current)
+        ) {
           earliest.set(key, ts)
         }
       }
@@ -1111,7 +1209,7 @@ const make = Effect.gen(function* make() {
         const threadTs = parsePermalink(match.permalink)?.threadTs
         noteEarliest(scanKey(match.channel.id, threadTs), match.ts)
         // A top-level mention's own thread is scanned from the mention.
-        if (!threadTs) {
+        if (threadTs === undefined || threadTs === '') {
           noteEarliest(scanKey(match.channel.id, match.ts), match.ts)
         }
       }
@@ -1129,7 +1227,9 @@ const make = Effect.gen(function* make() {
           return hit
         }
         const result = yield* pages(
-          threadTs ? 'conversations.replies' : 'conversations.history',
+          threadTs === undefined || threadTs === ''
+            ? 'conversations.history'
+            : 'conversations.replies',
           {
             channel: channelId,
             ts: threadTs,
@@ -1145,12 +1245,13 @@ const make = Effect.gen(function* make() {
       const classified = yield* Effect.forEach(
         candidates,
         ({ via, match }) =>
-          Effect.gen(function* classified() {
+          Effect.gen(function* classify() {
             const threadTs = parsePermalink(match.permalink)?.threadTs
+            const topLevel = threadTs === undefined || threadTs === ''
             const around = yield* scan(match.channel.id, threadTs)
-            const self = around.messages.find((m) => m.ts === match.ts)
+            const mentioned = around.messages.find((m) => m.ts === match.ts)
             const replies =
-              !threadTs && self?.reply_count
+              topLevel && (mentioned?.reply_count ?? 0) !== 0
                 ? yield* scan(match.channel.id, match.ts)
                 : undefined
             const later = [
@@ -1159,33 +1260,38 @@ const make = Effect.gen(function* make() {
             ].filter((m) => Number(m.ts) > Number(match.ts))
             // A reply or reaction seen anywhere proves an answer, however much of the scan was cut off.
             if (later.some((m) => m.user === myId)) {
-              return
+              return null
             }
-            if (self?.reactions?.some((r) => r.users.includes(myId))) {
-              return
+            if (
+              mentioned?.reactions?.some((r) => r.users.includes(myId)) === true
+            ) {
+              return null
             }
             // Thread replies arrive oldest first, so a capped thread scan loses its newest replies. Channel history
             // arrives newest first, so a capped channel scan still covers the mention if it reached back to it.
             const aroundCovers =
               !around.hasMore ||
-              (!threadTs &&
+              (topLevel &&
                 Number(around.messages[0]?.ts ?? Number.POSITIVE_INFINITY) <=
                   Number(match.ts))
-            const covered = aroundCovers && !(replies?.hasMore ?? false)
+            const covered = aroundCovers && replies?.hasMore !== true
             return {
               covered,
               item: {
-                via: [...via].sort() as ('direct' | 'group' | 'name')[],
+                via: [...via].toSorted(),
                 ageHours: Math.round((now - Number(match.ts)) / 360) / 10,
-                message: self
-                  ? yield* fromRaw(self, yield* channelRef(match.channel.id))
+                message: mentioned
+                  ? yield* fromRaw(
+                      mentioned,
+                      yield* channelRef(match.channel.id)
+                    )
                   : yield* fromMatch(match),
               },
             }
           }),
         { concurrency: 3 }
       )
-      const open = classified.filter((c) => c !== undefined)
+      const open = classified.filter((c) => c !== null)
       const undetermined = open.filter((c) => !c.covered).map((c) => c.item)
       if (undetermined.length > 0) {
         notes.push(
@@ -1217,8 +1323,8 @@ const make = Effect.gen(function* make() {
       if (hit) {
         return hit.id
       }
-      cursor = res.response_metadata?.next_cursor || undefined
-    } while (cursor)
+      cursor = firstNonEmpty(res.response_metadata?.next_cursor)
+    } while (cursor !== undefined)
     return yield* new SlackInputInvalid({
       message:
         'Could not find your self-DM; open it once in Slack and try again.',
@@ -1231,9 +1337,9 @@ const make = Effect.gen(function* make() {
       text: string
       threadTs?: string | undefined
     }) {
-      const to = input.to.replaceAll(/^[<@#]+|>$/g, '')
-      const isUser = /^[UW]/.test(to)
-      if (!isUser && !/^[CGD]/.test(to)) {
+      const to = input.to.replaceAll(/^[<@#]+|>$/gu, '')
+      const isUser = /^[UW]/u.test(to)
+      if (!isUser && !/^[CGD]/u.test(to)) {
         return yield* new SlackInputInvalid({
           message: `to must be a channel ID (C…/G…/D…) or a user ID (U…/W…), got "${input.to}".`,
         })
@@ -1250,11 +1356,11 @@ const make = Effect.gen(function* make() {
         })
       }
       const { url } = yield* me
-      const destination = isUser
-        ? `<@${to}>`
-        : input.threadTs
-          ? `<${permalinkFor(url, to, input.threadTs)}|this thread> in <#${to}>`
-          : `<#${to}>`
+      const inChannel =
+        input.threadTs === undefined || input.threadTs === ''
+          ? `<#${to}>`
+          : `<${permalinkFor(url, to, input.threadTs)}|this thread> in <#${to}>`
+      const destination = isUser ? `<@${to}>` : inChannel
       const channelId = yield* selfDm
       const posted = yield* api.call(
         'chat.postMessage',
@@ -1274,7 +1380,7 @@ const make = Effect.gen(function* make() {
     p: typeof ReactionTarget.Type
   ) {
     const t = yield* target(p)
-    if (!t.ts) {
+    if (t.ts === undefined || t.ts === '') {
       return yield* new SlackInputInvalid({
         message: 'Pass a permalink, or channel together with ts.',
       })
@@ -1294,17 +1400,21 @@ const make = Effect.gen(function* make() {
     const { id: myId } = yield* me
     return {
       message: yield* fromRaw(message, yield* channelRef(at.channel)),
-      reactions: yield* Effect.forEach(message.reactions ?? [], (r) =>
-        Effect.gen(function* reactions() {
-          return {
-            name: r.name,
-            count: r.count ?? r.users.length,
-            byMe: r.users.includes(myId),
-            users: yield* Effect.forEach(r.users, (id) =>
-              Effect.map(userName(id), (name) => ({ id, name }))
-            ),
-          }
-        })
+      reactions: yield* Effect.all(
+        (message.reactions ?? []).map((r) =>
+          Effect.gen(function* reaction() {
+            return {
+              name: r.name,
+              count: r.count ?? r.users.length,
+              byMe: r.users.includes(myId),
+              users: yield* Effect.all(
+                r.users.map((id) =>
+                  Effect.map(userName(id), (name) => ({ id, name }))
+                )
+              ),
+            }
+          })
+        )
       ),
     }
   })
@@ -1326,7 +1436,12 @@ const make = Effect.gen(function* make() {
         if (out.length >= limit) {
           break
         }
-        if (item.type !== 'message' || !item.channel || !item.message) {
+        if (
+          item.type !== 'message' ||
+          item.channel === undefined ||
+          item.channel === '' ||
+          !item.message
+        ) {
           continue
         }
         const key = `${item.channel}/${item.message.ts}`
@@ -1336,8 +1451,8 @@ const make = Effect.gen(function* make() {
         seen.add(key)
         out.push(yield* fromRaw(item.message, yield* channelRef(item.channel)))
       }
-      cursor = res.response_metadata?.next_cursor || undefined
-    } while (cursor && out.length < limit)
+      cursor = firstNonEmpty(res.response_metadata?.next_cursor)
+    } while (cursor !== undefined && out.length < limit)
     return { messages: out }
   })
 
@@ -1347,7 +1462,7 @@ const make = Effect.gen(function* make() {
     p: typeof ReactionEdit.Type
   ) {
     const at = yield* messageAt(p)
-    const name = p.name.replaceAll(/^:|:$/g, '')
+    const name = p.name.replaceAll(/^:|:$/gu, '')
     const changed = yield* api
       .call(method, { ...at, name }, Schema.Struct({}))
       .pipe(
@@ -1622,7 +1737,7 @@ export const SlackToolkitLive = SlackToolkit.toLayer(
       slack_read_thread: (p) =>
         Effect.gen(function* slack_read_thread() {
           const t = yield* slack.target(p)
-          if (!t.ts) {
+          if (t.ts === undefined || t.ts === '') {
             return yield* new SlackInputInvalid({
               message: 'Pass a permalink, or channel together with ts.',
             })

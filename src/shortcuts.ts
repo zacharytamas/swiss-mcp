@@ -43,7 +43,7 @@ export const parseListing = (
 ): ReadonlyMap<string, readonly ShortcutId[]> => {
   const ids = new Map<string, ShortcutId[]>()
   for (const line of listing.split('\n')) {
-    const match = /^(.*) \(([0-9A-Fa-f-]{36})\)$/.exec(line)
+    const match = /^(?<name>.*) \((?<id>[0-9A-Fa-f-]{36})\)$/u.exec(line)
     if (match?.[1] === undefined || match[2] === undefined) {
       continue
     }
@@ -153,7 +153,7 @@ const make = Effect.gen(function* make() {
     const result = yield* Effect.gen(function* result() {
       const id = yield* resolve(shortcut)
       return yield* Effect.scoped(
-        Effect.gen(function* result() {
+        Effect.gen(function* inTempDirectory() {
           const directory = yield* fs.makeTempDirectoryScoped({
             prefix: 'swiss-shortcut-',
           })
@@ -169,9 +169,13 @@ const make = Effect.gen(function* make() {
             '--output-type',
             'public.plain-text',
           ])
-          return yield* contract.stealsFocus?.length
-            ? keepFocus(focus, contract.stealsFocus, running)
-            : running
+          if (
+            contract.stealsFocus !== undefined &&
+            contract.stealsFocus.length > 0
+          ) {
+            return yield* keepFocus(focus, contract.stealsFocus, running)
+          }
+          return yield* running
         })
       ).pipe(Effect.mapError((cause) => failed(-1, '', cause.message)))
     }).pipe(

@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import path from 'node:path'
 
 test('a startup failure is reported on stderr and leaves stdout free of non-JSON-RPC lines', async () => {
   // Lives next to main.ts so it resolves the project's dependencies; launched exactly as the real server is.
-  const entry = join(import.meta.dir, `.startup-failure-${process.pid}.ts`)
+  const entry = path.join(import.meta.dir, `.startup-failure-${process.pid}.ts`)
   await Bun.write(
     entry,
     `import { Effect, Layer } from 'effect'

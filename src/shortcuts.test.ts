@@ -65,7 +65,7 @@ const fakeCli = (onRun: (inputJson: string) => Reply, listing = LISTING) => {
   const spawned: Spawned[] = []
   const layer = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(
     ChildProcessSpawner.make((command) =>
-      Effect.gen(function* layer() {
+      Effect.gen(function* spawn() {
         if (!ChildProcess.isStandardCommand(command)) {
           return yield* Effect.die('piped command')
         }
@@ -90,7 +90,7 @@ const hanging = () => {
   let killed = false
   const layer = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(
     ChildProcessSpawner.make((command) =>
-      Effect.gen(function* layer() {
+      Effect.gen(function* spawn() {
         if (
           ChildProcess.isStandardCommand(command) &&
           command.args[0] === 'list'
@@ -132,7 +132,8 @@ const fakeFocus = (...fronts: readonly (string | undefined)[]) => {
   const layer = Layer.succeed(Focus)(
     Focus.of({
       frontmost: Effect.sync(() => {
-        const front = fronts[Math.min(reads++, fronts.length - 1)]
+        const front = fronts[Math.min(reads, fronts.length - 1)]
+        reads += 1
         calls.push(`frontmost ${front ?? 'none'}`)
         return Option.fromNullishOr(front)
       }),
@@ -163,10 +164,8 @@ const runWith = async <A, E>(
 const failureOf = <A, E>(exit: Exit.Exit<A, E>) =>
   Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit
 
-const call = (input: unknown, c: typeof contract = contract) =>
-  Effect.flatMap(Shortcuts, (shortcuts) =>
-    shortcuts.run(c, input as typeof Payload.Type)
-  )
+const call = (input: typeof Payload.Type, c: typeof contract = contract) =>
+  Shortcuts.use((shortcuts) => shortcuts.run(c, input))
 
 describe('parseListing', () => {
   test('keeps parentheses inside names, groups duplicates, and skips lines without an id', () => {
@@ -242,11 +241,9 @@ describe('Shortcuts.run', () => {
 
   test('rejects an unknown input key before touching the CLI', async () => {
     const cli = fakeCli(() => ({ stdout: '', stderr: '', code: 0 }))
+    const withExtraKey = { greeting: 'hi', count: 1, extra: true }
 
-    const exit = await runWith(
-      cli.layer,
-      call({ greeting: 'hi', count: 1, extra: true })
-    )
+    const exit = await runWith(cli.layer, call(withExtraKey))
 
     expect(failureOf(exit)).toEqual(
       new ShortcutInputInvalid({
@@ -294,7 +291,7 @@ describe('Shortcuts.run', () => {
     const List = Schema.Array(Schema.String)
     const cli = fakeCli(() => ({ stdout: '\n', stderr: '', code: 0 }))
     const run = (whenEmpty?: string) =>
-      Effect.flatMap(Shortcuts, (shortcuts) =>
+      Shortcuts.use((shortcuts) =>
         shortcuts.run(
           {
             name: 'swiss-json',
@@ -428,12 +425,14 @@ describe('Shortcuts.run with stealsFocus', () => {
   })
 
   test('never touches Focus for a contract without stealsFocus, or with none listed', async () => {
-    for (const c of [contract, { ...contract, stealsFocus: [] }]) {
-      const focus = fakeFocus('com.t3tools.t3code', DUE)
+    await Promise.all(
+      [contract, { ...contract, stealsFocus: [] }].map(async (c) => {
+        const focus = fakeFocus('com.t3tools.t3code', DUE)
 
-      await runStealing(focus, echo.layer, c)
+        await runStealing(focus, echo.layer, c)
 
-      expect(focus.calls).toEqual([])
-    }
+        expect(focus.calls).toEqual([])
+      })
+    )
   })
 })

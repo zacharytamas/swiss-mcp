@@ -178,21 +178,21 @@ export const DueToolkitLive = DueToolkit.toLayer(
     return {
       due_list_reminders: () =>
         shortcuts.run(contracts.listReminders, { op: 'reminders.list' }).pipe(
-          Effect.map((reminders) => ({ reminders })),
+          Effect.map((items) => ({ reminders: items })),
           toFailure
         ),
       due_create_reminder: (p) =>
         shortcuts
           .run(contracts.createReminder, { op: 'reminders.create', ...p })
           .pipe(
-            Effect.map((reminders) => ({ reminders })),
+            Effect.map((items) => ({ reminders: items })),
             toFailure
           ),
       due_complete_reminder: (p) =>
         shortcuts
           .run(contracts.completeReminder, { op: 'reminders.complete', ...p })
           .pipe(
-            Effect.map((reminders) => ({ reminders })),
+            Effect.map((items) => ({ reminders: items })),
             toFailure
           ),
       due_reschedule_reminder: (p) =>
@@ -202,22 +202,22 @@ export const DueToolkitLive = DueToolkit.toLayer(
             ...p,
           })
           .pipe(
-            Effect.map((reminders) => ({ reminders })),
+            Effect.map((items) => ({ reminders: items })),
             toFailure
           ),
       due_start_timer: (p) =>
         shortcuts.run(contracts.startTimer, { op: 'timers.start', ...p }).pipe(
-          Effect.map((timers) => ({ timers })),
+          Effect.map((items) => ({ timers: items })),
           toFailure
         ),
       due_pause_timer: (p) =>
         shortcuts.run(contracts.pauseTimer, { op: 'timers.pause', ...p }).pipe(
-          Effect.map((timers) => ({ timers })),
+          Effect.map((items) => ({ timers: items })),
           toFailure
         ),
       due_stop_timer: (p) =>
         shortcuts.run(contracts.stopTimer, { op: 'timers.stop', ...p }).pipe(
-          Effect.map((timers) => ({ timers })),
+          Effect.map((items) => ({ timers: items })),
           toFailure
         ),
     }

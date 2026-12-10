@@ -13,7 +13,7 @@ const Name = Schema.String.check(Schema.isNonEmpty())
 // This Effect version publishes neither `pattern` nor checks after a custom filter in the tool's JSON Schema, so
 // the description is what tells an MCP client the format; it is attached before the date-exists filter.
 const LocalDateTime = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, {
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u, {
     message: 'must be YYYY-MM-DD HH:mm in local time',
   })
 )
@@ -23,7 +23,7 @@ const LocalDateTime = Schema.String.check(
   })
   .check(
     Schema.makeFilter<string>((s) => {
-      const [y, mo, d, h, mi] = s.split(/[- :]/).map(Number)
+      const [y, mo, d, h, mi] = s.split(/[- :]/u).map(Number)
       const back = new Date(Date.UTC(y ?? 0, (mo ?? 1) - 1, d, h, mi))
       return back.getUTCFullYear() === y &&
         back.getUTCMonth() + 1 === mo &&

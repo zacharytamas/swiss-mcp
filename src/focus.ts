@@ -4,7 +4,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 // `lsappinfo info -only bundleid <ASN>` prints `bundleID="com.example.app"`, or `bundleID=[ NULL ]` for loginwindow
 // while the screen is locked.
 export const parseBundleId = (info: string): Option.Option<string> =>
-  Option.fromNullishOr(/bundleID="([^"]+)"/.exec(info)?.[1])
+  Option.fromNullishOr(/bundleID="(?<id>[^"]+)"/u.exec(info)?.[1])
 
 const make = Effect.gen(function* make() {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -37,7 +37,7 @@ const make = Effect.gen(function* make() {
       'bundleid',
       asn.value.trim(),
     ])
-    return Option.flatMap(info, parseBundleId)
+    return info.pipe(Option.flatMap(parseBundleId))
   }).pipe(Effect.catchCause(() => Effect.succeedNone))
 
   const activate = (bundleId: string) =>
@@ -64,15 +64,19 @@ export const keepFocus = <A, E, R>(
   thieves: readonly string[],
   effect: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E, R> =>
-  Effect.flatMap(focus.frontmost, (before) =>
-    Effect.onExit(effect, () =>
-      Effect.flatMap(focus.frontmost, (after) =>
-        Option.isSome(before) &&
-        Option.isSome(after) &&
-        before.value !== after.value &&
-        thieves.includes(after.value)
-          ? focus.activate(before.value)
-          : Effect.void
+  focus.frontmost.pipe(
+    Effect.flatMap((before) =>
+      Effect.onExit(effect, () =>
+        focus.frontmost.pipe(
+          Effect.flatMap((after) =>
+            Option.isSome(before) &&
+            Option.isSome(after) &&
+            before.value !== after.value &&
+            thieves.includes(after.value)
+              ? focus.activate(before.value)
+              : Effect.void
+          )
+        )
       )
     )
   )
