@@ -78,6 +78,7 @@ interface FakeProject {
   note: string
   status: object
   parentFolder: FakeFolder | null
+  containsSingletonActions: boolean
   ending: string
 }
 export const project = (
@@ -91,6 +92,7 @@ export const project = (
   note: '',
   status,
   parentFolder,
+  containsSingletonActions: false,
   ending: `${id}.ending`,
 })
 

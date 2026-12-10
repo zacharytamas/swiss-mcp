@@ -42,6 +42,7 @@ interface OFProject {
   note: string
   readonly status: ProjectStatus
   readonly parentFolder: OFFolder | null
+  readonly containsSingletonActions: boolean
   readonly ending: unknown
 }
 
@@ -543,7 +544,11 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
         `OmniFocus gave no sequential flag for "${t.name}" (id ${t.id.primaryKey}), so the order of the tasks in it is unknown.`,
       )
     }
-    return { sequential: t.sequential, open: t.children.filter(isOpen) }
+    return {
+      // A single-actions project orders nothing, whatever its sequential flag says.
+      sequential: t.sequential && t.project?.containsSingletonActions !== true,
+      open: t.children.filter(isOpen),
+    }
   })
   const entry: (t: OFTask) => ReadonlyArray<string> = memo((t) => {
     const parent = t.parent

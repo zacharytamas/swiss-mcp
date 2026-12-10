@@ -827,6 +827,20 @@ describe('scheduleSnapshot', () => {
     ])
   })
 
+  test('a single-actions project orders nothing, even with a sequential flag', () => {
+    const lists = rootOf({
+      ...project('lists', 'Lists'),
+      containsSingletonActions: true,
+    })
+    inside(lists, 'Milk')
+    inside(lists, 'Bread')
+
+    expect(order()).toEqual([
+      ['Milk', []],
+      ['Bread', []],
+    ])
+  })
+
   test('gives the estimate as stored and the effective dates, inherited ones too, as ISO instants, never the planned date', () => {
     const call = existing({
       name: 'Call',
