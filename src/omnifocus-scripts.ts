@@ -508,9 +508,7 @@ export const createProject: Script<CreateProjectParams> = (args, omni) => {
   return { project: omni.projectInfo(project), created: true }
 }
 
-// Every remaining action with what orders it and what OmniFocus says blocks it. Order comes only from structure: a task
-// waits for the nearest earlier remaining task beside it in a sequential project or group, or else for whatever the group
-// it is in waits for, and a group waits for the tasks inside it that finish it.
+// Only structure orders tasks here; dates and OmniFocus's Blocked status are reported beside that order, never folded in.
 export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
   args,
   omni,

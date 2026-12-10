@@ -757,7 +757,6 @@ describe('scheduleSnapshot', () => {
     Schema.decodeUnknownSync(ScheduleSnapshot)(evaluate(scheduleSnapshot, args))
   const row = (task: { id: { primaryKey: string } }) =>
     snap().tasks.find((t) => t.id === task.id.primaryKey)
-  // Each listed task by name, with what it waits for by name.
   const order = () => {
     const { tasks } = snap()
     const names = new Map(tasks.map((t) => [t.id, t.name]))
