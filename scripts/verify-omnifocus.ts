@@ -659,7 +659,6 @@ if (schedule) {
   const ids: Record<string, string> = {}
   const same = (a: unknown, b: unknown) =>
     JSON.stringify(a) === JSON.stringify(b)
-  // Each failed expectation, or undefined when all hold.
   const expectAll = (pairs: ReadonlyArray<[string, boolean]>) => {
     const failed = pairs.filter(([, ok]) => !ok).map(([label]) => label)
     return failed.length === 0 ? undefined : failed.join('; ')
@@ -899,8 +898,7 @@ if (schedule) {
   } catch (e) {
     report('schedule checks', (e as Error).message)
   } finally {
-    // Only the projects this run made, by their unique names; their tasks go with them. A deleted object can't be read
-    // again in the same call, so a second call checks what is left.
+    // OmniFocus can't read a deleted object again in the same call, so a second call checks what is left.
     const mine = `flattenedProjects.filter((p) => p.name.startsWith(${JSON.stringify(`${name} `)}))`
     const cleanup = await omnijs(
       `(() => {

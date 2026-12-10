@@ -752,7 +752,6 @@ describe('findTasks', () => {
 })
 
 describe('scheduleSnapshot', () => {
-  // Decoding with the tool's own schema also proves no task is listed twice and every predecessorId is a listed task.
   const snap = (args: ScheduleSnapshotParams = {}) =>
     Schema.decodeUnknownSync(ScheduleSnapshot)(evaluate(scheduleSnapshot, args))
   const row = (task: { id: { primaryKey: string } }) =>

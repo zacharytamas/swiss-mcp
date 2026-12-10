@@ -68,7 +68,7 @@ interface OFTask {
   readonly effectiveDropDate: Date | null
   readonly estimatedMinutes: number | null
   // A project's root task has the project's own setting.
-  readonly sequential: boolean
+  readonly sequential: boolean | undefined
   readonly tags: ReadonlyArray<OFTag>
   readonly children: ReadonlyArray<OFTask>
   // For a task directly in a project, the project's root task.
@@ -509,14 +509,12 @@ export const createProject: Script<CreateProjectParams> = (args, omni) => {
   return { project: omni.projectInfo(project), created: true }
 }
 
-// Only structure orders tasks here; dates and OmniFocus's Blocked status are reported beside that order, never folded in.
 export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
   args,
   omni,
 ) => {
   const { Completed, Dropped } = Task.Status
-  // A task inside a completed or dropped group or project is closed too, whatever its own status says.
-  const state = (t: OFTask) =>
+  const effectiveState = (t: OFTask) =>
     t.taskStatus === Completed
       ? 'completed'
       : t.taskStatus === Dropped || t.effectiveDropDate !== null
@@ -524,7 +522,7 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
         : t.effectiveCompletedDate !== null
           ? 'completed'
           : 'open'
-  const isOpen = (t: OFTask) => state(t) === 'open'
+  const isOpen = (t: OFTask) => effectiveState(t) === 'open'
 
   const memo = <R>(compute: (t: OFTask) => R) => {
     const known = new Map<string, R>()
@@ -538,7 +536,6 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
     }
   }
   const container = memo((t) => {
-    // Read as parallel, a missing flag would silently drop every edge it implies.
     if (typeof t.sequential !== 'boolean') {
       throw new Error(
         `OmniFocus gave no sequential flag for "${t.name}" (id ${t.id.primaryKey}), so the order of the tasks in it is unknown.`,
@@ -550,7 +547,7 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
       open: t.children.filter(isOpen),
     }
   })
-  const entry: (t: OFTask) => ReadonlyArray<string> = memo((t) => {
+  const placePredecessors: (t: OFTask) => ReadonlyArray<string> = memo((t) => {
     const parent = t.parent
     if (parent === null) return []
     const { sequential, open } = container(parent)
@@ -562,9 +559,9 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
     }
     const before = at > 0 ? open[at - 1] : undefined
     if (sequential && before !== undefined) return [before.id.primaryKey]
-    return parent.project === null ? entry(parent) : []
+    return parent.project === null ? placePredecessors(parent) : []
   })
-  const terminal = (group: OFTask) => {
+  const finishingTasks = (group: OFTask) => {
     const { sequential, open } = container(group)
     return (sequential ? open.slice(-1) : open).map((c) => c.id.primaryKey)
   }
@@ -577,8 +574,7 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
     }
     return false
   }
-  // OmniFocus reports an action group Blocked while tasks inside it remain (measured on 4.10.1), and those are among
-  // its predecessorIds, so they count as predecessors here.
+  // OmniFocus 4.10.1 reports an action group Blocked while any task inside it remains.
   const availability = (t: OFTask, predecessorIds: ReadonlyArray<string>) => {
     if (omni.enumName(t.taskStatus) !== 'Blocked') {
       return { blocked: false, reasons: [] }
@@ -605,7 +601,10 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
       .filter((t) => t.project === null && isOpen(t))
       .map((t) => {
         const group = t.children.length > 0
-        const predecessorIds = [...entry(t), ...(group ? terminal(t) : [])]
+        const predecessorIds = [
+          ...placePredecessors(t),
+          ...(group ? finishingTasks(t) : []),
+        ]
         return {
           id: t.id.primaryKey,
           name: t.name,
@@ -619,7 +618,7 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
       }),
     tracked: [...new Set(args.trackedTaskIds ?? [])].map((id) => {
       const t = Task.byIdentifier(id)
-      return { id, status: t === null ? 'notFound' : state(t) }
+      return { id, status: t === null ? 'notFound' : effectiveState(t) }
     }),
   }
 }
