@@ -5,6 +5,7 @@ import type {
   CreateTaskParams,
   DropTasksParams,
   FindTasksParams,
+  ScheduleSnapshotParams,
   ScriptFailure,
   UpdateTaskParams,
 } from './omnifocus-schema.ts'
@@ -61,6 +62,12 @@ interface OFTask {
   dueDate: Date | null
   readonly plannedDate: Date | null
   readonly effectiveDeferDate: Date | null
+  readonly effectiveDueDate: Date | null
+  readonly effectiveCompletedDate: Date | null
+  readonly effectiveDropDate: Date | null
+  readonly estimatedMinutes: number | null
+  // A project's root task has the project's own setting.
+  readonly sequential: boolean
   readonly tags: ReadonlyArray<OFTag>
   readonly children: ReadonlyArray<OFTask>
   // For a task directly in a project, the project's root task.
@@ -499,6 +506,111 @@ export const createProject: Script<CreateProjectParams> = (args, omni) => {
   const project = new Project(args.name, folder)
   if (args.note !== undefined) project.note = args.note
   return { project: omni.projectInfo(project), created: true }
+}
+
+// Every remaining action with what orders it and what OmniFocus says blocks it. Order comes only from structure: a task
+// waits for the nearest earlier remaining task beside it in a sequential project or group, or else for whatever the group
+// it is in waits for, and a group waits for the tasks inside it that finish it.
+export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
+  args,
+  omni,
+) => {
+  const { Completed, Dropped } = Task.Status
+  // A task inside a completed or dropped group or project is closed too, whatever its own status says.
+  const state = (t: OFTask) =>
+    t.taskStatus === Completed
+      ? 'completed'
+      : t.taskStatus === Dropped || t.effectiveDropDate !== null
+        ? 'dropped'
+        : t.effectiveCompletedDate !== null
+          ? 'completed'
+          : 'open'
+  const isOpen = (t: OFTask) => state(t) === 'open'
+
+  const memo = <R>(compute: (t: OFTask) => R) => {
+    const known = new Map<string, R>()
+    return (t: OFTask) => {
+      const id = t.id.primaryKey
+      const hit = known.get(id)
+      if (hit !== undefined) return hit
+      const made = compute(t)
+      known.set(id, made)
+      return made
+    }
+  }
+  const container = memo((t) => {
+    // Read as parallel, a missing flag would silently drop every edge it implies.
+    if (typeof t.sequential !== 'boolean') {
+      throw new Error(
+        `OmniFocus gave no sequential flag for "${t.name}" (id ${t.id.primaryKey}), so the order of the tasks in it is unknown.`,
+      )
+    }
+    return { sequential: t.sequential, open: t.children.filter(isOpen) }
+  })
+  const entry: (t: OFTask) => ReadonlyArray<string> = memo((t) => {
+    const parent = t.parent
+    if (parent === null) return []
+    const { sequential, open } = container(parent)
+    const at = open.findIndex((c) => c.id.primaryKey === t.id.primaryKey)
+    const before = at > 0 ? open[at - 1] : undefined
+    if (sequential && before !== undefined) return [before.id.primaryKey]
+    return parent.project === null ? entry(parent) : []
+  })
+  const terminal = (group: OFTask) => {
+    const { sequential, open } = container(group)
+    return (sequential ? open.slice(-1) : open).map((c) => c.id.primaryKey)
+  }
+
+  const now = new Date()
+  const onHold = (status: unknown) => omni.enumName(status) === 'OnHold'
+  const tagOnHold = (tag: OFTag) => {
+    for (let at: OFTag | null = tag; at; at = at.parent) {
+      if (onHold(at.status)) return true
+    }
+    return false
+  }
+  const availability = (t: OFTask) => {
+    if (omni.enumName(t.taskStatus) !== 'Blocked') {
+      return { blocked: false, reasons: [] }
+    }
+    const reasons: Array<string> = []
+    const deferDate = t.effectiveDeferDate
+    if (deferDate !== null && deferDate > now) reasons.push('deferred')
+    if (entry(t).length > 0) reasons.push('predecessor')
+    if (
+      (t.containingProject !== null && onHold(t.containingProject.status)) ||
+      t.tags.some(tagOnHold)
+    ) {
+      reasons.push('onHold')
+    }
+    return {
+      blocked: true,
+      reasons: reasons.length > 0 ? reasons : ['unknown'],
+    }
+  }
+
+  const iso = (date: Date | null) => date?.toISOString() ?? null
+  return {
+    tasks: flattenedTasks
+      .filter((t) => t.project === null && isOpen(t))
+      .map((t) => {
+        const group = t.children.length > 0
+        return {
+          id: t.id.primaryKey,
+          name: t.name,
+          kind: group ? 'actionGroup' : 'action',
+          estimatedMinutes: t.estimatedMinutes,
+          effectiveDeferDate: iso(t.effectiveDeferDate),
+          effectiveDueDate: iso(t.effectiveDueDate),
+          predecessorIds: [...entry(t), ...(group ? terminal(t) : [])],
+          availability: availability(t),
+        }
+      }),
+    tracked: [...new Set(args.trackedTaskIds ?? [])].map((id) => {
+      const t = Task.byIdentifier(id)
+      return { id, status: t === null ? 'notFound' : state(t) }
+    }),
+  }
 }
 
 // A search, so a project or tag matches every project or tag it could name by path or name, closed ones included, and

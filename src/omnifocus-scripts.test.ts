@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
+import { Schema } from 'effect'
 import {
   Anchor,
   evaluate,
@@ -8,24 +9,30 @@ import {
   local,
   morning,
   moves,
+  project,
   projects,
+  ProjectStatus,
   reset,
   ruleCalls,
   Schedule,
   slot,
   Status,
+  TagStatus,
   tags,
   tasks,
 } from './omnifocus-fake.ts'
-import type {
-  CompleteTasksParams,
-  FindTasksParams,
+import {
+  type CompleteTasksParams,
+  type FindTasksParams,
+  ScheduleSnapshot,
+  type ScheduleSnapshotParams,
 } from './omnifocus-schema.ts'
 import {
   completeTasks,
   createTask,
   dropTasks,
   findTasks,
+  scheduleSnapshot,
   updateTask,
 } from './omnifocus-scripts.ts'
 
@@ -741,5 +748,241 @@ describe('findTasks', () => {
       tasks: [{ name: 'a' }, { name: 'b' }],
       omitted: 1,
     })
+  })
+})
+
+describe('scheduleSnapshot', () => {
+  // Decoding with the tool's own schema also proves no task is listed twice and every predecessorId is a listed task.
+  const snap = (args: ScheduleSnapshotParams = {}) =>
+    Schema.decodeUnknownSync(ScheduleSnapshot)(evaluate(scheduleSnapshot, args))
+  const row = (task: { id: { primaryKey: string } }) =>
+    snap().tasks.find((t) => t.id === task.id.primaryKey)
+  // Each listed task by name, with what it waits for by name.
+  const order = () => {
+    const { tasks } = snap()
+    const names = new Map(tasks.map((t) => [t.id, t.name]))
+    return tasks.map((t) => [
+      t.name,
+      t.predecessorIds.map((id) => names.get(id)),
+    ])
+  }
+  type Fields = Parameters<typeof existing>[0]
+  const rootOf = (of: typeof housekeeping, fields: Fields = {}) =>
+    existing({
+      name: of.name,
+      project: of,
+      containingProject: of,
+      sequential: true,
+      ...fields,
+    })
+  const inside = (
+    parent: ReturnType<typeof existing>,
+    name: string,
+    fields: Fields = {},
+  ) =>
+    existing({
+      name,
+      parent,
+      containingProject: parent.containingProject,
+      ...fields,
+    })
+
+  test('a task after a parallel group waits for the group, which waits for each remaining task in it', () => {
+    const trip = rootOf(housekeeping)
+    const laundry = inside(trip, 'Laundry')
+    const wash = inside(laundry, 'Wash')
+    inside(laundry, 'Dry')
+    inside(trip, 'Pack')
+
+    expect(order()).toEqual([
+      ['Laundry', ['Wash', 'Dry']],
+      ['Wash', []],
+      ['Dry', []],
+      ['Pack', ['Laundry']],
+    ])
+    expect(row(laundry)?.kind).toBe('actionGroup')
+
+    wash.taskStatus = Status.Completed
+    expect(order()).toEqual([
+      ['Laundry', ['Dry']],
+      ['Dry', []],
+      ['Pack', ['Laundry']],
+    ])
+  })
+
+  test('in a sequential group each task waits for the remaining one before it, and the first for what the group waits for', () => {
+    const house = rootOf(housekeeping)
+    inside(house, 'Clear out')
+    const move = inside(house, 'Move', { sequential: true })
+    inside(move, 'Pack')
+    inside(move, 'Label', { taskStatus: Status.Dropped })
+    inside(move, 'Load')
+    inside(move, 'Unload')
+
+    expect(order()).toEqual([
+      ['Clear out', []],
+      ['Move', ['Clear out', 'Unload']],
+      ['Pack', ['Clear out']],
+      ['Load', ['Pack']],
+      ['Unload', ['Load']],
+    ])
+  })
+
+  test('gives the estimate as stored and the effective dates, inherited ones too, as ISO instants, never the planned date', () => {
+    const call = existing({
+      name: 'Call',
+      plannedDate: local(2026, 11, 2, 9, 0),
+    })
+    const house = rootOf(housekeeping, {
+      deferDate: local(2026, 11, 2, 6, 0),
+    })
+    const tidy = inside(house, 'Tidy', { dueDate: local(2026, 11, 3, 17, 0) })
+    const sweep = inside(tidy, 'Sweep', {
+      estimatedMinutes: 25,
+      plannedDate: local(2026, 11, 2, 9, 0),
+    })
+
+    expect(row(call)).toEqual({
+      id: call.id.primaryKey,
+      name: 'Call',
+      kind: 'action',
+      estimatedMinutes: null,
+      effectiveDeferDate: null,
+      effectiveDueDate: null,
+      predecessorIds: [],
+      availability: { blocked: false, reasons: [] },
+    })
+    expect(row(sweep)).toEqual({
+      id: sweep.id.primaryKey,
+      name: 'Sweep',
+      kind: 'action',
+      estimatedMinutes: 25,
+      effectiveDeferDate: local(2026, 11, 2, 6, 0).toISOString(),
+      effectiveDueDate: local(2026, 11, 3, 17, 0).toISOString(),
+      predecessorIds: [],
+      availability: { blocked: false, reasons: [] },
+    })
+  })
+
+  test("availability is OmniFocus's Blocked status with every cause it can name, and unknown when it names none", () => {
+    const bikes = rootOf(project('bikes', 'Bikes', null, ProjectStatus.OnHold))
+    const brakes = inside(bikes, 'Fix brakes', { taskStatus: Status.Blocked })
+    slot.status = TagStatus.OnHold
+    existing({ name: 'Stretch', tags: [slot], taskStatus: Status.Blocked })
+    existing({ name: 'Run', tags: [morning], taskStatus: Status.Blocked })
+    const garden = rootOf(project('garden', 'Garden'))
+    inside(garden, 'Buy seeds')
+    inside(garden, 'Sow', {
+      taskStatus: Status.Blocked,
+      deferDate: local(2099, 3, 1, 6, 0),
+    })
+    const home = tags.filter((t) => t.id.primaryKey === 'home')
+    for (const t of home) t.status = TagStatus.Dropped
+    existing({
+      name: 'Paint',
+      tags: home,
+      taskStatus: Status.Blocked,
+      deferDate: local(2020, 3, 1, 6, 0),
+    })
+    const errands = existing({ name: 'Errands' })
+    const post = existing({ name: 'Post office', parent: errands })
+
+    const { tasks } = snap()
+
+    expect(tasks.map((t) => [t.name, t.availability])).toEqual([
+      ['Fix brakes', { blocked: true, reasons: ['onHold'] }],
+      ['Stretch', { blocked: true, reasons: ['onHold'] }],
+      ['Run', { blocked: true, reasons: ['onHold'] }],
+      ['Buy seeds', { blocked: false, reasons: [] }],
+      ['Sow', { blocked: true, reasons: ['deferred', 'predecessor'] }],
+      ['Paint', { blocked: true, reasons: ['unknown'] }],
+      ['Errands', { blocked: false, reasons: [] }],
+      ['Post office', { blocked: false, reasons: [] }],
+    ])
+    expect(row(errands)?.predecessorIds).toEqual([post.id.primaryKey])
+    expect(row(brakes)?.effectiveDeferDate).toBeNull()
+  })
+
+  test('tracked answers once for each id, in the order given, by its own or inherited state, and leaves tasks alone', () => {
+    const withId = (id: string, fields: Fields = {}) =>
+      existing({ id: { primaryKey: id }, name: id, ...fields })
+    withId('open', { taskStatus: Status.Blocked })
+    withId('done', { taskStatus: Status.Completed, completed: true })
+    withId('gave-up', { taskStatus: Status.Dropped })
+    const plan = withId('old-plan', { taskStatus: Status.Dropped })
+    withId('step', { parent: plan })
+    const trip = withId('trip', {
+      taskStatus: Status.Completed,
+      completed: true,
+    })
+    withId('leg', { parent: trip })
+
+    const reply = snap({
+      trackedTaskIds: [
+        'open',
+        'done',
+        'gave-up',
+        'step',
+        'leg',
+        'gone',
+        'open',
+      ],
+    })
+
+    expect(reply.tracked).toEqual([
+      { id: 'open', status: 'open' },
+      { id: 'done', status: 'completed' },
+      { id: 'gave-up', status: 'dropped' },
+      { id: 'step', status: 'dropped' },
+      { id: 'leg', status: 'completed' },
+      { id: 'gone', status: 'notFound' },
+    ])
+    expect(reply.tasks).toEqual(snap().tasks)
+    expect(reply.tasks.map((t) => t.id)).toEqual(['open'])
+    expect(snap().tracked).toEqual([])
+  })
+
+  test('a repeating task that moved on keeps its id, so it is open with its next dates, and the completed occurrence is not listed', () => {
+    const stretch = existing({
+      name: 'Stretch',
+      deferDate: local(2026, 10, 27, 6, 0),
+      dueDate: local(2026, 10, 27, 9, 0),
+      repetitionRule: new FakeRule('FREQ=DAILY', null, null, null, null),
+    })
+    const occurrence = stretch.markComplete()
+
+    const reply = snap({
+      trackedTaskIds: [stretch.id.primaryKey, occurrence.id.primaryKey],
+    })
+
+    expect(reply.tracked).toEqual([
+      { id: stretch.id.primaryKey, status: 'open' },
+      { id: occurrence.id.primaryKey, status: 'completed' },
+    ])
+    expect(reply.tasks).toMatchObject([
+      {
+        id: stretch.id.primaryKey,
+        effectiveDeferDate: local(2026, 10, 28, 6, 0).toISOString(),
+        effectiveDueDate: local(2026, 10, 28, 9, 0).toISOString(),
+      },
+    ])
+  })
+
+  test('lists every remaining action with no cap, and an empty database is an empty snapshot', () => {
+    expect(snap()).toEqual({ tasks: [], tracked: [] })
+
+    for (let i = 0; i < 150; i++) existing({ name: `Task ${i}` })
+
+    expect(snap().tasks).toHaveLength(150)
+  })
+
+  test('a group whose sequential flag OmniFocus did not give fails rather than reading as parallel', () => {
+    const errands = existing({ name: 'Errands' })
+    existing({ name: 'Bank', parent: errands })
+    Object.assign(errands, { sequential: undefined })
+
+    expect(() => evaluate(scheduleSnapshot, {})).toThrow(
+      'OmniFocus gave no sequential flag for "Errands"',
+    )
   })
 })
