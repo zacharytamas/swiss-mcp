@@ -115,7 +115,7 @@ Measured on OmniFocus 4.9.3:
 
 - Dates are this Mac's local wall-clock time, to the minute, except in `omnifocus_schedule_snapshot`, which gives ISO 8601 instants.
 - `omnifocus_find_tasks` lists at most 100 tasks, in database order, and says how many more matched.
-- `omnifocus_schedule_snapshot` names a blocked task's reasons only from a defer date still ahead, a structural predecessor, and an on-hold project or tag. Anything else OmniFocus blocks on, such as a dropped tag, is reported as `unknown`.
+- `omnifocus_schedule_snapshot` names a blocked task's reasons only from a defer date still ahead, a structural predecessor, and an on-hold project or tag. An action group counts as blocked by the tasks inside it that remain, since OmniFocus 4.10.1 reports a group Blocked until they are done. A single-actions project orders nothing even when OmniFocus also marks it sequential, which it allows. Anything else OmniFocus blocks on, such as a dropped tag, is reported as `unknown`.
 - `omnifocus_perspective_tasks` lists tasks in database order (Inbox first), not in the perspective's sort order, and without its grouping.
 - Only these perspective rules are evaluated: availability (available or remaining), has any or all of some tags, has no children, has a defer date, nested all/any/none groups, and disabled rules. A perspective with any other rule is unsupported, and so is one that could show completed or dropped items (such as the Completed and Changed perspectives). `omnifocus_list_perspectives` says why.
 - Perspectives are read-only by design. No tool creates or edits one, and built-in perspectives such as Forecast aren't available.

@@ -899,6 +899,9 @@ describe('scheduleSnapshot', () => {
     })
     const errands = existing({ name: 'Errands' })
     const post = existing({ name: 'Post office', parent: errands })
+    // OmniFocus 4.10.1 reports a group Blocked while a task inside it remains, even one that is available.
+    const laundry = existing({ name: 'Laundry', taskStatus: Status.Blocked })
+    existing({ name: 'Wash', parent: laundry })
 
     const { tasks } = snap()
 
@@ -911,6 +914,8 @@ describe('scheduleSnapshot', () => {
       ['Paint', { blocked: true, reasons: ['unknown'] }],
       ['Errands', { blocked: false, reasons: [] }],
       ['Post office', { blocked: false, reasons: [] }],
+      ['Laundry', { blocked: true, reasons: ['predecessor'] }],
+      ['Wash', { blocked: false, reasons: [] }],
     ])
     expect(row(errands)?.predecessorIds).toEqual([post.id.primaryKey])
     expect(row(brakes)?.effectiveDeferDate).toBeNull()

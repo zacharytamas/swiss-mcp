@@ -577,14 +577,16 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
     }
     return false
   }
-  const availability = (t: OFTask) => {
+  // OmniFocus reports an action group Blocked while tasks inside it remain (measured on 4.10.1), and those are among
+  // its predecessorIds, so they count as predecessors here.
+  const availability = (t: OFTask, predecessorIds: ReadonlyArray<string>) => {
     if (omni.enumName(t.taskStatus) !== 'Blocked') {
       return { blocked: false, reasons: [] }
     }
     const reasons: Array<string> = []
     const deferDate = t.effectiveDeferDate
     if (deferDate !== null && deferDate > now) reasons.push('deferred')
-    if (entry(t).length > 0) reasons.push('predecessor')
+    if (predecessorIds.length > 0) reasons.push('predecessor')
     if (
       (t.containingProject !== null && onHold(t.containingProject.status)) ||
       t.tags.some(tagOnHold)
@@ -603,6 +605,7 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
       .filter((t) => t.project === null && isOpen(t))
       .map((t) => {
         const group = t.children.length > 0
+        const predecessorIds = [...entry(t), ...(group ? terminal(t) : [])]
         return {
           id: t.id.primaryKey,
           name: t.name,
@@ -610,8 +613,8 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
           estimatedMinutes: t.estimatedMinutes,
           effectiveDeferDate: iso(t.effectiveDeferDate),
           effectiveDueDate: iso(t.effectiveDueDate),
-          predecessorIds: [...entry(t), ...(group ? terminal(t) : [])],
-          availability: availability(t),
+          predecessorIds,
+          availability: availability(t, predecessorIds),
         }
       }),
     tracked: [...new Set(args.trackedTaskIds ?? [])].map((id) => {

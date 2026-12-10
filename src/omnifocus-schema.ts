@@ -449,7 +449,7 @@ const ScheduledTask = Schema.Struct({
     ),
   }).annotate({
     description:
-      "blocked is OmniFocus's own Blocked status. reasons, empty when not blocked, says why: a defer date still ahead, a predecessor, an on-hold project or tag, or unknown when none of those applies.",
+      "blocked is OmniFocus's own Blocked status. reasons, empty when not blocked, says why: a defer date still ahead, a predecessor (for an action group, also a task inside it that remains), an on-hold project or tag, or unknown when none of those applies.",
   }),
 })
 
