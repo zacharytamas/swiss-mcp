@@ -984,4 +984,14 @@ describe('scheduleSnapshot', () => {
       'OmniFocus gave no sequential flag for "Errands"',
     )
   })
+
+  test('a task its project does not list among its tasks fails rather than losing its order', () => {
+    const house = rootOf(housekeeping)
+    inside(house, 'Sweep')
+    Object.defineProperty(house, 'children', { value: [] })
+
+    expect(() => evaluate(scheduleSnapshot, {})).toThrow(
+      'OmniFocus does not list "Sweep"',
+    )
+  })
 })

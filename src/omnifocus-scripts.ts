@@ -550,6 +550,11 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
     if (parent === null) return []
     const { sequential, open } = container(parent)
     const at = open.findIndex((c) => c.id.primaryKey === t.id.primaryKey)
+    if (at === -1) {
+      throw new Error(
+        `OmniFocus does not list "${t.name}" (id ${t.id.primaryKey}) among the remaining tasks in "${parent.name}", so its order is unknown.`,
+      )
+    }
     const before = at > 0 ? open[at - 1] : undefined
     if (sequential && before !== undefined) return [before.id.primaryKey]
     return parent.project === null ? entry(parent) : []
