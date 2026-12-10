@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { chmod, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { requestOnce } from '../scripts/mcp-client.ts'
+import path from 'node:path'
+import { failureOf, requestOnce } from '../scripts/mcp-client.ts'
 
 const REMINDERS = [{ title: 'Pay rent', dueDate: '2026-11-01T09:00:00-07:00' }]
 let dir = ''
@@ -10,18 +10,20 @@ let dir = ''
 // A stand-in for /usr/bin/shortcuts: `list` shows swiss-due; `run` echoes the JSON it was given to $dir/last-input.json
 // and replies with whatever is in $dir/reply.
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'swiss-fake-cli-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'swiss-fake-cli-'))
   await Bun.write(
-    join(dir, 'shortcuts'),
+    path.join(dir, 'shortcuts'),
     `#!/bin/sh
 if [ "$1" = list ]; then echo "swiss-due (46CFA397-9F0C-4CE9-92B1-3C92D17C8EB3)"; exit 0; fi
 cp "$4" "${dir}/last-input.json"
 cat "${dir}/reply"
 `
   )
-  await chmod(join(dir, 'shortcuts'), 0o755)
+  await chmod(path.join(dir, 'shortcuts'), 0o755)
 })
-afterAll(async () => await rm(dir, { recursive: true, force: true }))
+afterAll(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
 
 // Starts src/main.ts against the fake CLI and returns its reply to one request.
 const request = async (
@@ -30,12 +32,12 @@ const request = async (
   params: object,
   reply = '[]'
 ) => {
-  await Bun.write(join(dir, 'reply'), reply)
+  await Bun.write(path.join(dir, 'reply'), reply)
   return await requestOnce(method, params, {
     protocolVersion,
     env: {
       ...process.env,
-      SWISS_SHORTCUTS_BIN: join(dir, 'shortcuts'),
+      SWISS_SHORTCUTS_BIN: path.join(dir, 'shortcuts'),
       TZ: 'America/New_York',
     },
   })
@@ -77,7 +79,7 @@ describe.each(['2025-06-18', '2025-11-25'])(
         '[{"title":"Pay rent"}]'
       )
 
-      expect(await Bun.file(join(dir, 'last-input.json')).json()).toEqual({
+      expect(await Bun.file(path.join(dir, 'last-input.json')).json()).toEqual({
         op: 'reminders.reschedule',
         title: 'Pay rent',
         dueDate: '2026-11-02 09:30',
@@ -92,10 +94,8 @@ describe.each(['2025-06-18', '2025-11-25'])(
         'not json {'
       )
 
-      expect(reply.result.isError).toBe(true)
-      expect(JSON.parse(reply.result.content[0].text).error).toBe(
-        'ShortcutOutputInvalid'
-      )
+      expect(reply.result?.isError).toBe(true)
+      expect(failureOf(reply.result).error).toBe('ShortcutOutputInvalid')
     })
 
     test.each([
@@ -116,7 +116,7 @@ describe.each(['2025-06-18', '2025-11-25'])(
       async (tool, args, isError) => {
         const reply = await callTool(version, tool, args, '')
 
-        expect(reply.result.isError).toBe(isError)
+        expect(reply.result?.isError).toBe(isError)
       }
     )
 
@@ -127,7 +127,7 @@ describe.each(['2025-06-18', '2025-11-25'])(
       ['2026-11-02T14:30:00Z', 'YYYY-MM-DD HH:mm'],
       ['2026-11-02 09:30:45', 'YYYY-MM-DD HH:mm'],
     ])('rejects %s before the shortcut runs', async (dueDate, expected) => {
-      await Bun.write(join(dir, 'last-input.json'), 'untouched')
+      await Bun.write(path.join(dir, 'last-input.json'), 'untouched')
 
       const reply = await callTool(
         version,
@@ -140,23 +140,21 @@ describe.each(['2025-06-18', '2025-11-25'])(
       const message: string =
         reply.error?.message ?? reply.result?.content?.[0]?.text ?? ''
       expect(message).toContain(expected)
-      expect(await Bun.file(join(dir, 'last-input.json')).text()).toBe(
+      expect(await Bun.file(path.join(dir, 'last-input.json')).text()).toBe(
         'untouched'
       )
     })
 
     test('tools/list tells clients the local YYYY-MM-DD HH:mm date format', async () => {
       const reply = await request(version, 'tools/list', {})
-      const tools: {
-        name: string
-        inputSchema: { properties?: Record<string, { description?: string }> }
-      }[] = reply.result.tools
+      const tools = reply.result?.tools ?? []
 
       expect(
         tools
           .filter(
             (t) =>
-              t.name.startsWith('due_') && t.inputSchema.properties?.dueDate
+              t.name.startsWith('due_') &&
+              t.inputSchema.properties?.dueDate !== undefined
           )
           .map((t) => [
             t.name,
@@ -178,7 +176,7 @@ describe.each(['2025-06-18', '2025-11-25'])(
         '[{"title":"Leap","dueDate":"2028-02-29T09:00:00-05:00"}]'
       )
 
-      expect(reply.result.isError).toBe(false)
+      expect(reply.result?.isError).toBe(false)
     })
   }
 )

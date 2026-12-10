@@ -11,7 +11,9 @@ let args: unknown
 try {
   args = JSON.parse(rawArgs)
 } catch (error) {
-  console.error(`mcp-call: arguments are not JSON: ${(error as Error).message}`)
+  console.error(
+    `mcp-call: arguments are not JSON: ${error instanceof Error ? error.message : String(error)}`
+  )
   process.exit(2)
 }
 
@@ -31,12 +33,15 @@ setTimeout(() => {
 let code = 0
 try {
   await server.initialize()
-  const result = tool
-    ? await server.request('tools/call', { name: tool, arguments: args })
-    : await server.request('tools/list')
+  const result =
+    tool === undefined || tool === ''
+      ? await server.request('tools/list')
+      : await server.request('tools/call', { name: tool, arguments: args })
   console.log(JSON.stringify(result, null, 2))
 } catch (error) {
-  console.error(`mcp-call: ${(error as Error).message}`)
+  console.error(
+    `mcp-call: ${error instanceof Error ? error.message : String(error)}`
+  )
   code = 1
 } finally {
   stop(code)
