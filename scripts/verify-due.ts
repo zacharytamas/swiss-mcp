@@ -38,7 +38,7 @@ const call = async (tool: string, args: object) => {
   const content = result.structuredContent ?? {}
   return {
     ms,
-    items: (content.reminders ?? content.timers) as readonly Item[],
+    items: (content.reminders ?? content.timers) as readonly Item[] | undefined,
     problem: undefined,
   }
 }
@@ -51,11 +51,11 @@ const check = async (
 ) => {
   const { ms, items, problem } = await call(tool, args)
   const why = problem ?? (items ? expect(items) : 'no result')
-  if (why) {
-    failures++
+  if (why !== undefined) {
+    failures += 1
   }
   console.log(
-    `${why ? 'FAIL' : 'PASS'} ${tool} (${ms} ms)${why ? `: ${why}` : ''}`
+    `${why === undefined ? 'PASS' : 'FAIL'} ${tool} (${ms} ms)${why === undefined ? '' : `: ${why}`}`
   )
   if (items) {
     console.log(`  ${JSON.stringify(items).slice(0, 400)}`)
@@ -125,10 +125,10 @@ if (write) {
   )
 }
 
-if (timer) {
-  for (const tool of ['due_start_timer', 'due_pause_timer', 'due_stop_timer']) {
-    await check(tool, { name: timer }, one('name', timer))
-  }
+if (timer !== undefined && timer !== '') {
+  await check('due_start_timer', { name: timer }, one('name', timer))
+  await check('due_pause_timer', { name: timer }, one('name', timer))
+  await check('due_stop_timer', { name: timer }, one('name', timer))
 }
 
 console.log(

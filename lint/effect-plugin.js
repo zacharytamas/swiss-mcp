@@ -1,3 +1,7 @@
+// oxlint exports its plugin and ESTree types only through RuleTester, so they are derived from it.
+/** @typedef {Parameters<import('oxlint/plugins-dev').RuleTester['run']>[1]} Rule */
+/** @typedef {Parameters<NonNullable<ReturnType<NonNullable<Rule['create']>>[string]>>[0]} Node */
+
 const wrappers = new Set([
   'TSAsExpression',
   'TSSatisfiesExpression',
@@ -5,6 +9,7 @@ const wrappers = new Set([
   'TSInstantiationExpression',
 ])
 
+/** @type {(node: Node | null | undefined, name?: string) => boolean} */
 const isEffect = (node, name) =>
   node?.type === 'MemberExpression' &&
   node.object.type === 'Identifier' &&
@@ -13,13 +18,17 @@ const isEffect = (node, name) =>
   (name === undefined || node.property.name === name)
 
 // `Effect.runPromise`, `runtime.runSync` and the like turn an Effect into something that isn't one.
-const isRunner = (node) =>
-  (node?.type === 'MemberExpression'
-    ? node.property.name
-    : node?.name
-  )?.startsWith('run') === true
+/** @type {(node: Node | undefined) => boolean} */
+const isRunner = (node) => {
+  const key = node?.type === 'MemberExpression' ? node.property : node
+  return (
+    (key?.type === 'Identifier' || key?.type === 'PrivateIdentifier') &&
+    key.name.startsWith('run')
+  )
+}
 
 // `Effect.gen(...)`, `Effect.gen(...).pipe(...)` or `Effect.scoped(Effect.gen(...))`, but not a run of one.
+/** @type {(node: Node | null | undefined) => boolean} */
 const isGen = (node) => {
   if (node?.type !== 'CallExpression') {
     return false
@@ -36,6 +45,7 @@ const isGen = (node) => {
   return isEffect(node.callee) && isGen(node.arguments[0])
 }
 
+/** @type {Rule} */
 const noGenWrapper = {
   create(context) {
     return {
@@ -43,6 +53,7 @@ const noGenWrapper = {
         if (!node.expression || !isGen(node.body)) {
           return
         }
+        /** @type {Node} */
         let bound = node
         while (wrappers.has(bound.parent.type)) {
           bound = bound.parent

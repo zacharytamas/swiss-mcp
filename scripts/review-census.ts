@@ -1,9 +1,9 @@
 // Census of PR review findings: which code each one lands on. Usage: bun scripts/review-census.ts [pr]
 // Reads the PR's top-level review comments with `gh` and groups them by file and by the boundary they touch.
 const pr = Bun.argv[2] ?? '1'
-const repo = (
+const repoOutput =
   await Bun.$`gh repo view --json nameWithOwner -q .nameWithOwner`.text()
-).trim()
+const repo = repoOutput.trim()
 const comments: {
   path: string
   body: string
@@ -17,19 +17,20 @@ const findings = comments
     when: c.created_at.slice(11, 16),
     path: c.path,
     title:
-      /<\/sub><\/sub>\s+(.+?)\*\*/.exec(c.body)?.[1]?.trim() ??
-      c.body.slice(0, 60),
+      /<\/sub><\/sub>\s+(?<title>.+?)\*\*/u
+        .exec(c.body)
+        ?.groups?.title?.trim() ?? c.body.slice(0, 60),
   }))
 
 // Each finding is about one of the ways the tool's input gets turned into something Due runs.
 const boundaries: readonly [string, RegExp][] = [
-  ['date/time conversion', /date|time|timestamp|second|calendar|minute/i],
+  ['date/time conversion', /date|time|timestamp|second|calendar|minute/iu],
   [
     'finding reminders by title',
-    /title|non-ascii|reminder.*(match|list)|list/i,
+    /title|non-ascii|reminder.*(?:match|list)|list/iu,
   ],
-  ['GUI automation', /click|import|window|replace/i],
-  ['tool metadata', /destructive|annotation|hint/i],
+  ['GUI automation', /click|import|window|replace/iu],
+  ['tool metadata', /destructive|annotation|hint/iu],
 ]
 const boundaryOf = (title: string) =>
   boundaries.find(([, re]) => re.test(title))?.[0] ?? 'other'

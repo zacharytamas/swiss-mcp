@@ -26,7 +26,9 @@ const aggrandize = (a: Ref, aggrandizement: Record<string, string>): Ref => ({
   Value: {
     ...a.Value,
     Aggrandizements: [
-      ...((a.Value.Aggrandizements as readonly Record<string, string>[]) ?? []),
+      ...(Array.isArray(a.Value.Aggrandizements)
+        ? a.Value.Aggrandizements
+        : []),
       aggrandizement,
     ],
   },
@@ -129,14 +131,14 @@ const record = (fields: Record<string, TokenString>) =>
   })
 
 const reminder = (item: Ref) => {
-  const due = s.action('is.workflow.actions.format.date', {
+  const formatted = s.action('is.workflow.actions.format.date', {
     WFDateFormatStyle: 'ISO 8601',
     WFISO8601IncludeTime: true,
     WFDate: text(property(item, 'dueDate')),
   })
   return record({
     title: text(property(item, 'title')),
-    dueDate: text(ref(due, 'Formatted Date')),
+    dueDate: text(ref(formatted, 'Formatted Date')),
   })
 }
 
@@ -168,7 +170,9 @@ const op = (name: string, body: () => void) => {
 
 op('reminders.list', () => {
   respond(
-    forEach(ref(findReminders(), 'Reminders'), () => reminder(repeatItem))
+    forEach(ref(findReminders(), 'Reminders'), () => {
+      reminder(repeatItem)
+    })
   )
 })
 
