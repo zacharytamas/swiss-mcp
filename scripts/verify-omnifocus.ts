@@ -9,12 +9,16 @@
 // with the throwaway names.
 // A failed write step stops the ones after it, so nothing acts on a task the server returned wrongly.
 // --parity: compare each supported perspective's tasks with what OmniFocus renders for it in a temporary tab.
+// --schedule: build throwaway projects (sequential, single-actions, on-hold, dated) and check
+// omnifocus_schedule_snapshot on them before and after completing a task and a repeating task in them. Then delete
+// those projects, which takes every task in them, and check none of their ids is left. Nothing else is touched.
 import { Schema } from 'effect'
 
 type Item = Record<string, any>
 
 const write = Bun.argv.includes('--write')
 const parity = Bun.argv.includes('--parity')
+const schedule = Bun.argv.includes('--schedule')
 
 const call = async (tool: string, args: object) => {
   const started = performance.now()
@@ -636,6 +640,287 @@ if (write) {
       left?.tasks === 0 && left?.projects === 0 && left?.tags === 0
         ? undefined
         : 'tasks, projects or tags left behind',
+      cleanup,
+    )
+  }
+}
+
+if (schedule) {
+  const name = `swiss-mcp schedule verify (safe to delete) ${new Date().toISOString().slice(0, 19)}`
+  const day = 24 * 60 * 60 * 1000
+  const minute = (ms: number) =>
+    new Date(Math.floor(ms / 60_000) * 60_000).toISOString()
+  const dates = {
+    soon: minute(Date.now() + 3 * day),
+    due: minute(Date.now() + 7 * day),
+    yesterday: minute(Date.now() - day),
+    planned: minute(Date.now() + day),
+  }
+  const ids: Record<string, string> = {}
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b)
+  // Each failed expectation, or undefined when all hold.
+  const expectAll = (pairs: ReadonlyArray<[string, boolean]>) => {
+    const failed = pairs.filter(([, ok]) => !ok).map(([label]) => label)
+    return failed.length === 0 ? undefined : failed.join('; ')
+  }
+  const rowsOf = (content: Item) =>
+    new Map<string, Item>(content.tasks.map((t: Item) => [t.id, t]))
+  try {
+    const made = (await omnijs(
+      `((n, d) => {
+  const seq = new Project(n + ' sequential')
+  seq.sequential = true
+  const laundry = new Task('Laundry', seq.ending)
+  const wash = new Task('Wash', laundry.ending)
+  const dry = new Task('Dry', laundry.ending)
+  const pack = new Task('Pack', seq.ending)
+  pack.estimatedMinutes = 25
+  const skip = new Task('Skip me', seq.ending)
+  const steps = new Task('Steps', seq.ending)
+  steps.sequential = true
+  const step1 = new Task('Step 1', steps.ending)
+  const step2 = new Task('Step 2', steps.ending)
+  skip.drop(true)
+
+  const single = new Project(n + ' single actions')
+  single.containsSingletonActions = true
+  let setSequential = 'accepted'
+  try { single.sequential = true } catch (e) { setSequential = String(e) }
+  const loose1 = new Task('Loose 1', single.ending)
+  const loose2 = new Task('Loose 2', single.ending)
+  const done = new Task('Done', single.ending)
+  done.markComplete()
+  const gone = new Task('Gone', single.ending)
+  gone.drop(true)
+  const goneGroup = new Task('Gone group', single.ending)
+  const goneChild = new Task('Gone child', goneGroup.ending)
+  goneGroup.drop(true)
+  const repeat = new Task('Repeat', single.ending)
+  repeat.deferDate = new Date(d.yesterday)
+  repeat.repetitionRule = new Task.RepetitionRule('FREQ=DAILY', null, Task.RepetitionScheduleType.Regularly, Task.AnchorDateKey.DeferDate, false)
+
+  const hold = new Project(n + ' on hold')
+  hold.status = Project.Status.OnHold
+  const waiting = new Task('Waiting', hold.ending)
+
+  const dated = new Project(n + ' dated')
+  dated.deferDate = new Date(d.soon)
+  dated.dueDate = new Date(d.due)
+  const inherits = new Task('Inherits', dated.ending)
+  inherits.plannedDate = new Date(d.planned)
+
+  const all = { seq, single, hold, dated, laundry, wash, dry, pack, skip, steps, step1, step2, loose1, loose2, done, gone, goneGroup, goneChild, repeat, waiting, inherits }
+  return JSON.stringify({
+    ids: Object.fromEntries(Object.entries(all).map(([k, v]) => [k, v.id.primaryKey])),
+    single: { sequential: single.sequential, containsSingletonActions: single.containsSingletonActions, setSequential },
+  })
+})(${JSON.stringify(name)}, ${JSON.stringify(dates)})`,
+    )) as Item
+    Object.assign(ids, made.ids)
+    console.log(
+      `  single-actions project after setting sequential: ${JSON.stringify(made.single)}`,
+    )
+
+    const tracked = [
+      ids.wash,
+      ids.done,
+      ids.gone,
+      ids.goneChild,
+      'swiss-mcp-no-such-id',
+      ids.repeat,
+      ids.wash,
+    ]
+    const plain = await step('omnifocus_schedule_snapshot', {}, () => undefined)
+    const before = await step(
+      'omnifocus_schedule_snapshot',
+      { trackedTaskIds: tracked },
+      (c) => {
+        const rows = rowsOf(c)
+        const row = (k: string) => rows.get(ids[k] ?? '') ?? {}
+        const preds = (k: string) => row(k).predecessorIds
+        const reasons = (k: string) => row(k).availability?.reasons
+        for (const k of [
+          'laundry',
+          'wash',
+          'pack',
+          'steps',
+          'step1',
+          'loose1',
+          'loose2',
+          'repeat',
+          'waiting',
+          'inherits',
+        ]) {
+          console.log(`  ${k}: ${JSON.stringify(row(k).availability)}`)
+        }
+        return expectAll([
+          [
+            'trackedTaskIds narrowed or reordered tasks',
+            same(
+              c.tasks.map((t: Item) => t.id),
+              plain.tasks.map((t: Item) => t.id),
+            ),
+          ],
+          [
+            'a project root, a closed task or the dropped sibling is a row',
+            [
+              'seq',
+              'single',
+              'hold',
+              'dated',
+              'skip',
+              'done',
+              'gone',
+              'goneGroup',
+              'goneChild',
+            ].every((k) => !rows.has(ids[k] ?? '')),
+          ],
+          [
+            'Laundry is not a group waiting for Wash and Dry',
+            row('laundry').kind === 'actionGroup' &&
+              same(preds('laundry'), [ids.wash, ids.dry]),
+          ],
+          [
+            'Wash or Dry has a predecessor',
+            same(preds('wash'), []) && same(preds('dry'), []),
+          ],
+          [
+            'Pack does not wait for Laundry alone',
+            same(preds('pack'), [ids.laundry]),
+          ],
+          [
+            'Pack lost its estimate, or Wash got one',
+            row('pack').estimatedMinutes === 25 &&
+              row('wash').estimatedMinutes === null,
+          ],
+          [
+            'Steps does not skip the dropped sibling to Pack and wait for Step 2',
+            same(preds('steps'), [ids.pack, ids.step2]),
+          ],
+          [
+            'Step 1 does not inherit Pack, or Step 2 does not follow Step 1',
+            same(preds('step1'), [ids.pack]) &&
+              same(preds('step2'), [ids.step1]),
+          ],
+          [
+            'Pack or Step 1 is not blocked by a predecessor',
+            reasons('pack')?.includes('predecessor') &&
+              reasons('step1')?.includes('predecessor'),
+          ],
+          [
+            'Laundry, blocked by OmniFocus while Wash and Dry remain, is not blocked by them alone',
+            same(row('laundry').availability, {
+              blocked: true,
+              reasons: ['predecessor'],
+            }),
+          ],
+          [
+            'the single-actions project orders its tasks, though OmniFocus calls it sequential',
+            same(preds('loose1'), []) &&
+              same(preds('loose2'), []) &&
+              row('loose2').availability?.blocked === false,
+          ],
+          [
+            'the on-hold task is not blocked for onHold alone with no defer date',
+            row('waiting').availability?.blocked === true &&
+              same(reasons('waiting'), ['onHold']) &&
+              row('waiting').effectiveDeferDate === null,
+          ],
+          [
+            'the dated project task did not inherit its dates',
+            row('inherits').effectiveDeferDate === dates.soon &&
+              row('inherits').effectiveDueDate === dates.due,
+          ],
+          [
+            'the dated project task is not blocked as deferred',
+            same(reasons('inherits'), ['deferred']),
+          ],
+          [
+            'the repeating task does not show its defer date',
+            row('repeat').effectiveDeferDate === dates.yesterday,
+          ],
+          [
+            'tracked is not open, completed, dropped, dropped, notFound, open',
+            same(
+              c.tracked.map((t: Item) => t.status),
+              ['open', 'completed', 'dropped', 'dropped', 'notFound', 'open'],
+            ),
+          ],
+        ])
+      },
+    )
+
+    const advanced = (await omnijs(
+      `((ids) => {
+  Task.byIdentifier(ids.wash).markComplete()
+  const repeat = Task.byIdentifier(ids.repeat)
+  return JSON.stringify({ clone: repeat.markComplete().id.primaryKey })
+})(${JSON.stringify(ids)})`,
+    )) as Item
+    ids.clone = advanced.clone
+    const oldDefer = rowsOf(before).get(ids.repeat ?? '')?.effectiveDeferDate
+    await step(
+      'omnifocus_schedule_snapshot',
+      { trackedTaskIds: [ids.wash, ids.repeat, ids.clone] },
+      (c) => {
+        const rows = rowsOf(c)
+        const row = (k: string) => rows.get(ids[k] ?? '') ?? {}
+        return expectAll([
+          ['Wash is still a row', !rows.has(ids.wash ?? '')],
+          [
+            'an edge still names Wash',
+            c.tasks.every((t: Item) => !t.predecessorIds.includes(ids.wash)),
+          ],
+          [
+            'Laundry does not wait for Dry alone',
+            same(row('laundry').predecessorIds, [ids.dry]),
+          ],
+          [
+            'Pack does not still wait for Laundry',
+            same(row('pack').predecessorIds, [ids.laundry]),
+          ],
+          [
+            'the repeating task did not move on under its id',
+            ids.clone !== ids.repeat &&
+              (row('repeat').effectiveDeferDate ?? '') > (oldDefer ?? ''),
+          ],
+          ['the completed occurrence is a row', !rows.has(ids.clone ?? '')],
+          [
+            'tracked is not completed, open, completed',
+            same(
+              c.tracked.map((t: Item) => t.status),
+              ['completed', 'open', 'completed'],
+            ),
+          ],
+        ])
+      },
+    )
+  } catch (e) {
+    report('schedule checks', (e as Error).message)
+  } finally {
+    // Only the projects this run made, by their unique names; their tasks go with them. A deleted object can't be read
+    // again in the same call, so a second call checks what is left.
+    const mine = `flattenedProjects.filter((p) => p.name.startsWith(${JSON.stringify(`${name} `)}))`
+    const cleanup = await omnijs(
+      `(() => {
+  const deleted = ${mine}.length
+  ${mine}.forEach((p) => deleteObject(p))
+  return JSON.stringify(deleted)
+})()`,
+    )
+      .then(async (deleted) => ({
+        deleted,
+        ...((await omnijs(
+          `JSON.stringify({ projects: ${mine}.length, ids: ${JSON.stringify(Object.values(ids))}.filter((id) => Task.byIdentifier(id) !== null) })`,
+        )) as Item),
+      }))
+      .catch((e: Error) => ({ error: e.message }))
+    report(
+      'schedule cleanup',
+      (cleanup as Item).projects === 0 && (cleanup as Item).ids?.length === 0
+        ? undefined
+        : 'projects or tasks left behind',
       cleanup,
     )
   }

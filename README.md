@@ -107,6 +107,7 @@ The server completes the tasks, then reads the list in a separate evaluation. An
 bun scripts/verify-omnifocus.ts            # read-only: perspectives, tags, and each supported perspective's tasks
 bun scripts/verify-omnifocus.ts --write    # also creates a throwaway tag, project and tasks in it, updates, completes, skips, drops and moves them, then deletes them
 bun scripts/verify-omnifocus.ts --parity   # compares each supported perspective with what OmniFocus shows in a temporary tab
+bun scripts/verify-omnifocus.ts --schedule # also checks omnifocus_schedule_snapshot on throwaway projects, completes tasks in them, then deletes them
 ```
 
 ### Known limits
