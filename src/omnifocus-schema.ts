@@ -413,6 +413,76 @@ export const DroppedTasks = Schema.Struct({
   }),
 })
 
+export const ScheduleSnapshotParams = Schema.Struct({
+  trackedTaskIds: Omittable(
+    Schema.Array(TaskId).annotate({
+      description:
+        'Tasks to report in tracked as open, completed, dropped or notFound. They do not narrow tasks, which always lists every remaining action.',
+    }),
+  ),
+})
+export type ScheduleSnapshotParams = typeof ScheduleSnapshotParams.Type
+
+const Instant = Schema.String.check(
+  Schema.isPattern(
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/,
+    { message: 'must be an ISO 8601 instant such as 2026-10-27T05:00:00.000Z' },
+  ),
+)
+
+const ScheduledTask = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  kind: Schema.Literals(['action', 'actionGroup']),
+  estimatedMinutes: Schema.NullOr(Schema.Finite),
+  effectiveDeferDate: Schema.NullOr(Instant),
+  effectiveDueDate: Schema.NullOr(Instant),
+  predecessorIds: Schema.Array(Schema.String).annotate({
+    description:
+      'The remaining tasks this one waits for by its place in a sequential project or action group, as direct edges. An action group also waits for the tasks inside it that finish it: its last remaining one if it is sequential, every remaining one if not.',
+  }),
+  availability: Schema.Struct({
+    blocked: Schema.Boolean,
+    reasons: Schema.Array(
+      Schema.Literals(['deferred', 'predecessor', 'onHold', 'unknown']),
+    ),
+  }).annotate({
+    description:
+      "blocked is OmniFocus's own Blocked status. reasons, empty when not blocked, says why: a defer date still ahead, a predecessor (for an action group, also a task inside it that remains), an on-hold project or tag, or unknown when none of those applies.",
+  }),
+})
+
+export const ScheduleSnapshot = Schema.Struct({
+  tasks: Schema.Array(ScheduledTask),
+  tracked: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      status: Schema.Literals([
+        'open',
+        'completed',
+        'dropped',
+        'notFound',
+      ]).annotate({
+        description:
+          'open includes blocked and deferred tasks, and a repeating task that moved on to its next occurrence. A task inside a completed or dropped action group or project is completed or dropped too.',
+      }),
+    }),
+  ).annotate({
+    description: 'One per distinct trackedTaskIds entry, in the order given.',
+  }),
+}).check(
+  Schema.makeFilter(({ tasks }) => {
+    const ids = new Set(tasks.map((t) => t.id))
+    if (ids.size !== tasks.length) return 'a task is listed more than once'
+    const missing = tasks.flatMap((t) =>
+      t.predecessorIds.filter((id) => !ids.has(id)),
+    )
+    return missing.length === 0
+      ? undefined
+      : `predecessorIds name tasks that are not listed: ${missing.join(', ')}`
+  }),
+)
+
 export const ToolFailure = Schema.Struct({
   error: Schema.String,
   message: Schema.String,
