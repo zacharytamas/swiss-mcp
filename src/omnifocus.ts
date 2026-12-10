@@ -40,6 +40,8 @@ import {
   ProjectList,
   type ReturnedList,
   type ReturnListSource,
+  ScheduleSnapshot,
+  ScheduleSnapshotParams,
   ScriptFailure,
   Snapshot,
   TagList,
@@ -59,6 +61,7 @@ import {
   listProjects,
   listTags,
   program,
+  scheduleSnapshot,
   snapshot,
   updateTask,
 } from './omnifocus-scripts.ts'
@@ -224,6 +227,13 @@ export const OmniFocusToolkit = Toolkit.make(
     `Find OmniFocus tasks anywhere in the database, not just in one perspective: by part of the name, by project, by tag, or any mix of them. With none of them, every remaining task. Only remaining tasks (neither completed nor dropped) unless includeClosed. They come in OmniFocus database order (Inbox first), at most ${FIND_LIMIT}; omitted counts the rest. A project is listed as a task whose project is itself.`,
     FindTasksParams,
     FoundTasks,
+    'reads',
+  ),
+  omnifocusTool(
+    'omnifocus_schedule_snapshot',
+    "Every remaining OmniFocus action, for planning when to do what: Inbox, deferred, blocked and on-hold ones included, each once, in database order, with no cap. Projects themselves are not listed. estimatedMinutes is as stored, null when unset. effectiveDeferDate and effectiveDueDate include dates inherited from the action group or project, as ISO 8601 instants. predecessorIds are direct edges from the structure of sequential projects and action groups only: a task waits for the remaining task just before it, or, when it is first, for whatever its group waits for, and an action group waits for the tasks inside it that finish it. availability is OmniFocus's current Blocked status, with reasons: deferred, predecessor, onHold, or unknown when none of those explains it. trackedTaskIds are looked up in tracked as open, completed, dropped or notFound and do not narrow tasks. The snapshot is whole or the call fails.",
+    ScheduleSnapshotParams,
+    ScheduleSnapshot,
     'reads',
   ),
   omnifocusTool(
@@ -401,6 +411,14 @@ export const OmniFocusToolkitLive = OmniFocusToolkit.toLayer(
       omnifocus_perspective_tasks: ({ perspective }) =>
         perspectiveTasks(perspective).pipe(toFailure),
       omnifocus_find_tasks: (p) => find(p).pipe(toFailure),
+      omnifocus_schedule_snapshot: (p) =>
+        omnifocus
+          .evaluate(
+            'schedule snapshot',
+            program(scheduleSnapshot, p),
+            ScheduleSnapshot,
+          )
+          .pipe(toFailure),
       omnifocus_list_tags: () =>
         omnifocus
           .evaluate('list tags', program(listTags, {}), TagList)
