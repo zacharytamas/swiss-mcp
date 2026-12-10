@@ -20,13 +20,13 @@ import {
 // Dates are local wall-clock time on this Mac, to the minute. The OmniJS scripts read and write them by their local
 // components, so nothing on this side does time-zone math.
 const LocalMinute = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, {
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u, {
     message: 'must be YYYY-MM-DD HH:mm in local time',
   })
 )
 // JS Date would roll "2026-02-30" forward to March 2, so the written fields must read back unchanged.
 const exists = Schema.makeFilter<string>((s) => {
-  const [y, mo, d, h = 0, mi = 0] = s.split(/[- :]/).map(Number)
+  const [y, mo, d, h = 0, mi = 0] = s.split(/[- :]/u).map(Number)
   const back = new Date(Date.UTC(y ?? 0, (mo ?? 1) - 1, d, h, mi))
   return back.getUTCFullYear() === y &&
     back.getUTCMonth() + 1 === mo &&
@@ -40,7 +40,7 @@ const exists = Schema.makeFilter<string>((s) => {
 // description is what tells an MCP client the format; it is attached before the date-exists filter.
 const LocalDate = (defaultTime: string) =>
   Schema.String.check(
-    Schema.isPattern(/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/, {
+    Schema.isPattern(/^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?$/u, {
       message: 'must be YYYY-MM-DD or YYYY-MM-DD HH:mm in local time',
     })
   )

@@ -75,95 +75,6 @@ export const JXA =
 
 type JsonCodec = Schema.Codec<unknown, unknown>
 
-const make = Effect.gen(function* make() {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  // Overridable so the whole server can be exercised against a fake osascript on machines without OmniFocus.
-  const bin = yield* Config.String('SWISS_OSASCRIPT_BIN').pipe(
-    Config.withDefault('/usr/bin/osascript')
-  )
-  // OmniFocus handles one Apple Event at a time, so calls queue here rather than pile up there.
-  const lock = yield* Semaphore.make(1)
-
-  const exec = Effect.fn('OmniFocus.exec')(function* exec(source: string) {
-    const handle = yield* spawner.spawn(
-      ChildProcess.make(bin, ['-l', 'JavaScript', '-e', JXA, source], {
-        stdin: 'ignore',
-      })
-    )
-    const [stdout, stderr, code] = yield* Effect.all(
-      [
-        Stream.mkString(Stream.decodeText(handle.stdout)),
-        Stream.mkString(Stream.decodeText(handle.stderr)),
-        handle.exitCode,
-      ],
-      { concurrency: 'unbounded' }
-    )
-    return { stdout, stderr, code: Number(code) }
-  }, Effect.scoped)
-
-  const evaluate = Effect.fn('OmniFocus.evaluate')(function* evaluate<
-    O extends JsonCodec,
-  >(
-    operation: string,
-    source: string,
-    output: O,
-    timeout: Duration.Input = '30 seconds'
-  ): Effect.fn.Return<O['Type'], OmniFocusError> {
-    const failed = (exitCode: number, stderr: string, detail: string) =>
-      new OmniFocusFailed({
-        exitCode,
-        stderr,
-        message: `OmniFocus ${operation} failed (exit ${exitCode}): ${detail}`,
-      })
-    const timeoutMs = Duration.toMillis(Duration.fromInputUnsafe(timeout))
-
-    const result = yield* lock.withPermit(
-      exec(source).pipe(
-        Effect.mapError((cause) => failed(-1, '', cause.message)),
-        Effect.timeoutOrElse({
-          duration: timeout,
-          orElse: () =>
-            Effect.fail(
-              new OmniFocusTimedOut({
-                timeoutMs,
-                message: `OmniFocus ${operation} timed out after ${timeoutMs} ms. It may still have run, so do not retry blindly. A pending macOS Automation permission prompt is the usual cause.`,
-              })
-            ),
-        })
-      )
-    )
-
-    if (result.code !== 0) {
-      const stderr = result.stderr.trim()
-      return yield* failed(
-        result.code,
-        result.stderr,
-        stderr.includes('-1743')
-          ? `${stderr} Allow it to control OmniFocus in System Settings > Privacy & Security > Automation.`
-          : stderr || 'no stderr'
-      )
-    }
-
-    const invalid = (cause: { readonly message: string }) =>
-      new OmniFocusOutputInvalid({
-        output: result.stdout.slice(0, OUTPUT_LIMIT),
-        message: `OmniFocus ${operation} ran, but its output is invalid, so any changes it made have already happened: ${cause.message}`,
-      })
-    const json = yield* Schema.decodeEffect(
-      Schema.fromJsonString(Schema.Unknown)
-    )(result.stdout).pipe(Effect.mapError(invalid))
-    const refusal = Schema.decodeUnknownOption(ScriptFailure)(json)
-    if (Option.isSome(refusal)) {
-      return yield* refusal.value
-    }
-    return yield* Schema.decodeUnknownEffect(output)(json).pipe(
-      Effect.mapError(invalid)
-    )
-  })
-
-  return OmniFocus.of({ evaluate })
-})
-
 export class OmniFocus extends Context.Service<
   OmniFocus,
   {
@@ -176,7 +87,97 @@ export class OmniFocus extends Context.Service<
     ) => Effect.Effect<O['Type'], OmniFocusError>
   }
 >()('swiss-mcp/OmniFocus') {
-  static readonly layer = Layer.effect(OmniFocus, make)
+  static readonly layer = Layer.effect(
+    OmniFocus,
+    Effect.gen(function* make() {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      // Overridable so the whole server can be exercised against a fake osascript on machines without OmniFocus.
+      const bin = yield* Config.String('SWISS_OSASCRIPT_BIN').pipe(
+        Config.withDefault('/usr/bin/osascript')
+      )
+      // OmniFocus handles one Apple Event at a time, so calls queue here rather than pile up there.
+      const lock = yield* Semaphore.make(1)
+
+      const exec = Effect.fn('OmniFocus.exec')(function* exec(source: string) {
+        const handle = yield* spawner.spawn(
+          ChildProcess.make(bin, ['-l', 'JavaScript', '-e', JXA, source], {
+            stdin: 'ignore',
+          })
+        )
+        const [stdout, stderr, code] = yield* Effect.all(
+          [
+            Stream.mkString(Stream.decodeText(handle.stdout)),
+            Stream.mkString(Stream.decodeText(handle.stderr)),
+            handle.exitCode,
+          ],
+          { concurrency: 'unbounded' }
+        )
+        return { stdout, stderr, code: Number(code) }
+      }, Effect.scoped)
+
+      const evaluate = Effect.fn('OmniFocus.evaluate')(function* evaluate<
+        O extends JsonCodec,
+      >(
+        operation: string,
+        source: string,
+        output: O,
+        timeout: Duration.Input = '30 seconds'
+      ): Effect.fn.Return<O['Type'], OmniFocusError> {
+        const failed = (exitCode: number, stderr: string, detail: string) =>
+          new OmniFocusFailed({
+            exitCode,
+            stderr,
+            message: `OmniFocus ${operation} failed (exit ${exitCode}): ${detail}`,
+          })
+        const timeoutMs = Duration.toMillis(Duration.fromInputUnsafe(timeout))
+
+        const result = yield* lock.withPermit(
+          exec(source).pipe(
+            Effect.mapError((cause) => failed(-1, '', cause.message)),
+            Effect.timeoutOrElse({
+              duration: timeout,
+              orElse: () =>
+                Effect.fail(
+                  new OmniFocusTimedOut({
+                    timeoutMs,
+                    message: `OmniFocus ${operation} timed out after ${timeoutMs} ms. It may still have run, so do not retry blindly. A pending macOS Automation permission prompt is the usual cause.`,
+                  })
+                ),
+            })
+          )
+        )
+
+        if (result.code !== 0) {
+          const stderr = result.stderr.trim()
+          return yield* failed(
+            result.code,
+            result.stderr,
+            stderr.includes('-1743')
+              ? `${stderr} Allow it to control OmniFocus in System Settings > Privacy & Security > Automation.`
+              : stderr || 'no stderr'
+          )
+        }
+
+        const invalid = (cause: { readonly message: string }) =>
+          new OmniFocusOutputInvalid({
+            output: result.stdout.slice(0, OUTPUT_LIMIT),
+            message: `OmniFocus ${operation} ran, but its output is invalid, so any changes it made have already happened: ${cause.message}`,
+          })
+        const json = yield* Schema.decodeEffect(
+          Schema.fromJsonString(Schema.Unknown)
+        )(result.stdout).pipe(Effect.mapError(invalid))
+        const refusal = Schema.decodeUnknownOption(ScriptFailure)(json)
+        if (Option.isSome(refusal)) {
+          return yield* refusal.value
+        }
+        return yield* Schema.decodeUnknownEffect(output)(json).pipe(
+          Effect.mapError(invalid)
+        )
+      })
+
+      return OmniFocus.of({ evaluate })
+    })
+  )
 }
 
 const omnifocusTool = <

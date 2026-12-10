@@ -78,16 +78,16 @@ interface OFTask {
   // Only on a project's own root task, which shares the project's id.
   readonly project: OFProject | null
   repetitionRule: OFRepetitionRule | null
-  addTags(tags: readonly OFTag[]): void
-  removeTags(tags: readonly OFTag[]): void
+  readonly addTags: (tags: readonly OFTag[]) => void
+  readonly removeTags: (tags: readonly OFTag[]) => void
   // For a repeating task, completes a clone and returns it; the task itself moves on to its next occurrence.
-  markComplete(): OFTask
-  drop(allOccurrences: boolean): void
+  readonly markComplete: () => OFTask
+  readonly drop: (allOccurrences: boolean) => void
 }
 
 declare const Task: {
   new (name: string, position: unknown): OFTask
-  byIdentifier(id: string): OFTask | null
+  readonly byIdentifier: (id: string) => OFTask | null
   readonly Status: Readonly<
     Record<'Completed' | 'Dropped', Enum<'Task.Status'>>
   >
@@ -131,13 +131,16 @@ declare const flattenedFolders: readonly OFFolder[]
 declare const tags: readonly OFTag[]
 declare const inbox: { readonly ending: unknown }
 declare const moveTasks: (tasks: readonly OFTask[], position: unknown) => void
-declare const settings: { objectForKey(key: string): unknown }
+declare const settings: { readonly objectForKey: (key: string) => unknown }
 
 // Helpers every script gets as its second argument.
 const lib = () => {
   // A script refuses with fail(); `run` turns the refusal into the script's answer.
   class Refusal {
-    constructor(readonly failure: ScriptFailure) {}
+    readonly failure: ScriptFailure
+    constructor(failure: ScriptFailure) {
+      this.failure = failure
+    }
   }
   const fail = (_tag: ScriptFailure['_tag'], message: string): never => {
     throw new Refusal({ _tag, message })
@@ -170,7 +173,7 @@ const lib = () => {
   }
 
   const enumName = (value: unknown) =>
-    /: (\w+)\]$/.exec(String(value))?.[1] ?? String(value)
+    /: (?<name>\w+)\]$/u.exec(String(value))?.groups?.name ?? String(value)
   const tagPath = (tag: OFTag) => {
     const names: string[] = []
     for (let at: OFTag | null = tag; at; at = at.parent) {
@@ -304,7 +307,7 @@ const lib = () => {
 
   // An id wins over a full path, and a full path over a name, so "Errands" is the top-level tag even if another tag is
   // also named Errands.
-  const tags = (refs: readonly string[]) => {
+  const findTags = (refs: readonly string[]) => {
     const all = flattenedTags.map((tag) => ({ tag, path: tagPath(tag) }))
     return refs.map((ref) => {
       const found = firstMatch(
@@ -334,15 +337,20 @@ const lib = () => {
   // too (measured on OmniFocus 4.9.3), so neither takes new tasks here. That also keeps an old completed project from
   // making an open one of the same path ambiguous.
   const project = (ref: string) => {
+    const closedReasons = new Map([
+      [
+        Project.Status.Done,
+        'completed, and adding a task to it would reopen it',
+      ],
+      [
+        Project.Status.Dropped,
+        'dropped, so a task added to it would be dropped already',
+      ],
+    ])
     const all = flattenedProjects.map((p) => ({
       project: p,
       path: projectPath(p),
-      closed:
-        p.status === Project.Status.Done
-          ? 'completed, and adding a task to it would reopen it'
-          : p.status === Project.Status.Dropped
-            ? 'dropped, so a task added to it would be dropped already'
-            : null,
+      closed: closedReasons.get(p.status) ?? null,
     }))
     const found = firstMatch(
       all,
@@ -406,7 +414,7 @@ const lib = () => {
     find,
     checkEach,
     firstMatch,
-    tags,
+    tags: findTags,
     project,
     tagTree,
     perspectives,
@@ -691,7 +699,7 @@ export const findTasks: Script<FindTasksParams & { limit: number }> = (
   }
   const tagged = (tag: OFTag) => {
     for (let at: OFTag | null = tag; at; at = at.parent) {
-      if (tagIds?.has(at.id.primaryKey)) {
+      if (tagIds?.has(at.id.primaryKey) === true) {
         return true
       }
     }
@@ -720,7 +728,7 @@ export const findTasks: Script<FindTasksParams & { limit: number }> = (
 // task exists.
 export const createTask: Script<CreateTaskParams> = (args, omni) => {
   const project = args.project === undefined ? null : omni.project(args.project)
-  const tags = omni.tags(args.tags ?? [])
+  const taskTags = omni.tags(args.tags ?? [])
   const deferDate =
     args.deferDate === undefined
       ? null
@@ -749,7 +757,7 @@ export const createTask: Script<CreateTaskParams> = (args, omni) => {
   if (args.note !== undefined) {
     task.note = args.note
   }
-  task.addTags(tags)
+  task.addTags(taskTags)
   task.deferDate = deferDate
   task.dueDate = dueDate
   if (rule !== null) {
@@ -783,22 +791,25 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
   }
   // null moves the task to the Inbox. A task already in the project, or already in the Inbox, is not moved, so it keeps
   // its place there.
-  const project = clear.includes('project')
-    ? null
-    : args.project === undefined
-      ? undefined
-      : omni.project(args.project)
-  const tags = args.tags === undefined ? undefined : omni.tags(args.tags)
-  const deferDate = clear.includes('deferDate')
-    ? null
-    : args.deferDate === undefined
-      ? undefined
-      : omni.date(args.deferDate, 'DefaultStartTime')
-  const dueDate = clear.includes('dueDate')
-    ? null
-    : args.dueDate === undefined
-      ? undefined
-      : omni.date(args.dueDate, 'DefaultDueTime')
+  let project: OFProject | null | undefined
+  if (clear.includes('project')) {
+    project = null
+  } else if (args.project !== undefined) {
+    project = omni.project(args.project)
+  }
+  const taskTags = args.tags === undefined ? undefined : omni.tags(args.tags)
+  let deferDate: Date | null | undefined
+  if (clear.includes('deferDate')) {
+    deferDate = null
+  } else if (args.deferDate !== undefined) {
+    deferDate = omni.date(args.deferDate, 'DefaultStartTime')
+  }
+  let dueDate: Date | null | undefined
+  if (clear.includes('dueDate')) {
+    dueDate = null
+  } else if (args.dueDate !== undefined) {
+    dueDate = omni.date(args.dueDate, 'DefaultDueTime')
+  }
 
   // A rule can't be edited in place, so a partial change is rebuilt on the fields of the existing rule.
   let rule: OFRepetitionRule | null | undefined
@@ -842,9 +853,9 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
   ) {
     moveTasks([task], project.ending)
   }
-  if (tags !== undefined) {
+  if (taskTags !== undefined) {
     task.removeTags(task.tags)
-    task.addTags(tags)
+    task.addTags(taskTags)
   }
   if (deferDate !== undefined) {
     task.deferDate = deferDate
@@ -885,7 +896,7 @@ export const completeTasks: Script<CompleteTasksParams> = (args, omni) => {
     if (item.deferDate === undefined && task.repetitionRule !== null) {
       omni.fail(
         'OmniFocusOccurrenceRequired',
-        `"${task.name}" repeats, so give the deferDate you saw for it: ${current === null ? 'null' : current} if you mean the occurrence it is on now.`
+        `"${task.name}" repeats, so give the deferDate you saw for it: ${current ?? 'null'} if you mean the occurrence it is on now.`
       )
     }
     if (item.deferDate !== undefined && item.deferDate !== current) {

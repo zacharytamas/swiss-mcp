@@ -21,7 +21,14 @@ import {
   tags,
   tasks,
 } from './omnifocus-fake.ts'
-import { ScheduleSnapshot } from './omnifocus-schema.ts'
+import {
+  CompleteResults,
+  DroppedTasks,
+  FoundTasks,
+  ScheduleSnapshot,
+  ScriptFailure,
+  TaskResult,
+} from './omnifocus-schema.ts'
 import type {
   CompleteTasksParams,
   FindTasksParams,
@@ -42,13 +49,17 @@ const strange = `Call "Dad" about Zoë's \\ backslash\nsecond line 🎉`
 
 describe('createTask', () => {
   test('creates an Inbox task with the exact name, OmniFocus default times for dates alone, and tags by path or name', () => {
-    const { task } = evaluate(createTask, {
-      name: strange,
-      note: 'a note',
-      tags: ['Slot/Morning', 'Home', 'Errands'],
-      deferDate: '2026-10-27',
-      dueDate: '2026-10-28 09:30',
-    })
+    const { task } = evaluate(
+      createTask,
+      {
+        name: strange,
+        note: 'a note',
+        tags: ['Slot/Morning', 'Home', 'Errands'],
+        deferDate: '2026-10-27',
+        dueDate: '2026-10-28 09:30',
+      },
+      TaskResult
+    )
 
     expect(task).toEqual({
       id: 'task-1',
@@ -75,7 +86,11 @@ describe('createTask', () => {
     // By id, which also tells apart projects a name or path can't.
     ['work-shopping', 'work-shopping', 'Work/Shopping'],
   ])('creates at the end of the project %s', (ref, id, path) => {
-    const { task } = evaluate(createTask, { name: 'x', project: ref })
+    const { task } = evaluate(
+      createTask,
+      { name: 'x', project: ref },
+      TaskResult
+    )
 
     expect(task.project).toBe(path)
     expect(tasks[0]?.position).toBe(`${id}.ending`)
@@ -85,22 +100,34 @@ describe('createTask', () => {
     ['evening2', 'Work/Evening'],
     ['morning', 'Slot/Morning'],
   ])('takes the tag %s by id', (ref, path) => {
-    const { task } = evaluate(createTask, { name: 'x', tags: [ref] })
+    const { task } = evaluate(
+      createTask,
+      { name: 'x', tags: [ref] },
+      TaskResult
+    )
 
     expect(task.tags).toEqual([path])
   })
 
   test('a date alone for dueDate takes the default due time', () => {
-    const { task } = evaluate(createTask, { name: 'x', dueDate: '2026-10-28' })
+    const { task } = evaluate(
+      createTask,
+      { name: 'x', dueDate: '2026-10-28' },
+      TaskResult
+    )
 
     expect(task.dueDate).toBe('2026-10-28 17:00')
   })
 
   test('passes null for every repeat field that is left out, so OmniFocus applies its defaults', () => {
-    const { task } = evaluate(createTask, {
-      name: 'x',
-      repeat: { rule: 'FREQ=DAILY' },
-    })
+    const { task } = evaluate(
+      createTask,
+      {
+        name: 'x',
+        repeat: { rule: 'FREQ=DAILY' },
+      },
+      TaskResult
+    )
 
     expect(ruleCalls).toEqual([['FREQ=DAILY', null, null, null, null]])
     expect(task.repeat).toEqual({
@@ -112,15 +139,19 @@ describe('createTask', () => {
   })
 
   test('passes the repeat fields that are given as OmniFocus values', () => {
-    evaluate(createTask, {
-      name: 'x',
-      repeat: {
-        rule: 'FREQ=WEEKLY;BYDAY=SA,SU',
-        schedule: 'fromCompletion',
-        anchor: 'deferDate',
-        catchUp: true,
+    evaluate(
+      createTask,
+      {
+        name: 'x',
+        repeat: {
+          rule: 'FREQ=WEEKLY;BYDAY=SA,SU',
+          schedule: 'fromCompletion',
+          anchor: 'deferDate',
+          catchUp: true,
+        },
       },
-    })
+      TaskResult
+    )
 
     expect(ruleCalls).toEqual([
       [
@@ -159,9 +190,9 @@ describe('createTask', () => {
       '"Cello" is dropped, so a task added to it would be dropped already. The OmniFocus project "Cello" is completed',
     ],
   ])('refuses %j before creating anything', (fields, error, detail) => {
-    const reply = evaluate(createTask, { name: 'x', ...fields })
+    const reply = evaluate(createTask, { name: 'x', ...fields }, ScriptFailure)
 
-    expect(reply._tag).toBe(error)
+    expect<string>(reply._tag).toBe(error)
     expect(reply.message).toContain(detail)
     expect(tasks).toEqual([])
   })
@@ -177,10 +208,14 @@ describe('updateTask', () => {
       tags: [morning],
     })
 
-    const reply = evaluate(updateTask, {
-      id: task.id.primaryKey,
-      clear: ['deferDate', 'repeat'],
-    })
+    const reply = evaluate(
+      updateTask,
+      {
+        id: task.id.primaryKey,
+        clear: ['deferDate', 'repeat'],
+      },
+      TaskResult
+    )
 
     expect(reply.task).toMatchObject({
       name: 'Existing',
@@ -195,11 +230,15 @@ describe('updateTask', () => {
   test('refuses a field that is both given and cleared, and changes nothing', () => {
     const task = existing({ deferDate: local(2026, 10, 27, 6, 0) })
 
-    const reply = evaluate(updateTask, {
-      id: task.id.primaryKey,
-      deferDate: '2026-10-30',
-      clear: ['deferDate'],
-    })
+    const reply = evaluate(
+      updateTask,
+      {
+        id: task.id.primaryKey,
+        deferDate: '2026-10-30',
+        clear: ['deferDate'],
+      },
+      ScriptFailure
+    )
 
     expect(reply._tag).toBe('OmniFocusUpdateConflict')
     expect(task.deferDate).toEqual(local(2026, 10, 27, 6, 0))
@@ -208,10 +247,14 @@ describe('updateTask', () => {
   test('replaces the tags with the given ones, in the given order', () => {
     const task = existing({ tags: [morning, slot] })
 
-    const reply = evaluate(updateTask, {
-      id: task.id.primaryKey,
-      tags: ['Home', 'Slot/Morning'],
-    })
+    const reply = evaluate(
+      updateTask,
+      {
+        id: task.id.primaryKey,
+        tags: ['Home', 'Slot/Morning'],
+      },
+      TaskResult
+    )
 
     expect(reply.task.tags).toEqual(['Home', 'Slot/Morning'])
   })
@@ -228,10 +271,14 @@ describe('updateTask', () => {
     })
     ruleCalls.length = 0
 
-    const reply = evaluate(updateTask, {
-      id: task.id.primaryKey,
-      repeat: { catchUp: true },
-    })
+    const reply = evaluate(
+      updateTask,
+      {
+        id: task.id.primaryKey,
+        repeat: { catchUp: true },
+      },
+      TaskResult
+    )
 
     expect(ruleCalls).toEqual([
       [
@@ -253,11 +300,15 @@ describe('updateTask', () => {
   test('a repeat without a rule on a task that does not repeat changes nothing at all', () => {
     const task = existing()
 
-    const reply = evaluate(updateTask, {
-      id: task.id.primaryKey,
-      name: 'Renamed',
-      repeat: { schedule: 'regularly' },
-    })
+    const reply = evaluate(
+      updateTask,
+      {
+        id: task.id.primaryKey,
+        name: 'Renamed',
+        repeat: { schedule: 'regularly' },
+      },
+      ScriptFailure
+    )
 
     expect(reply._tag).toBe('OmniFocusRepeatInvalid')
     expect(task.name).toBe('Existing')
@@ -266,11 +317,15 @@ describe('updateTask', () => {
   test('an unknown tag changes nothing at all', () => {
     const task = existing({ tags: [morning] })
 
-    const reply = evaluate(updateTask, {
-      id: task.id.primaryKey,
-      name: 'Renamed',
-      tags: ['Home', 'Nope'],
-    })
+    const reply = evaluate(
+      updateTask,
+      {
+        id: task.id.primaryKey,
+        name: 'Renamed',
+        tags: ['Home', 'Nope'],
+      },
+      ScriptFailure
+    )
 
     expect(reply._tag).toBe('OmniFocusTagNotFound')
     expect([task.name, task.tags]).toEqual(['Existing', [morning]])
@@ -279,14 +334,22 @@ describe('updateTask', () => {
   test('project moves the task to the end of that project, and clearing project moves it to the Inbox', () => {
     const task = existing()
 
-    const moved = evaluate(updateTask, {
-      id: task.id.primaryKey,
-      project: 'Domestic/Housekeeping',
-    })
-    const back = evaluate(updateTask, {
-      id: task.id.primaryKey,
-      clear: ['project'],
-    })
+    const moved = evaluate(
+      updateTask,
+      {
+        id: task.id.primaryKey,
+        project: 'Domestic/Housekeeping',
+      },
+      TaskResult
+    )
+    const back = evaluate(
+      updateTask,
+      {
+        id: task.id.primaryKey,
+        clear: ['project'],
+      },
+      TaskResult
+    )
 
     expect(moved.task.project).toBe('Domestic/Housekeeping')
     expect(back.task.project).toBeNull()
@@ -300,11 +363,19 @@ describe('updateTask', () => {
     const inProject = existing({ containingProject: housekeeping })
     const inInbox = existing()
 
-    evaluate(updateTask, {
-      id: inProject.id.primaryKey,
-      project: 'Housekeeping',
-    })
-    evaluate(updateTask, { id: inInbox.id.primaryKey, clear: ['project'] })
+    evaluate(
+      updateTask,
+      {
+        id: inProject.id.primaryKey,
+        project: 'Housekeeping',
+      },
+      TaskResult
+    )
+    evaluate(
+      updateTask,
+      { id: inInbox.id.primaryKey, clear: ['project'] },
+      TaskResult
+    )
 
     expect(moves).toEqual([])
   })
@@ -317,11 +388,15 @@ describe('updateTask', () => {
         project: housekeeping,
       })
 
-      const reply = evaluate(updateTask, {
-        id: task.id.primaryKey,
-        name: 'Renamed',
-        ...fields,
-      })
+      const reply = evaluate(
+        updateTask,
+        {
+          id: task.id.primaryKey,
+          name: 'Renamed',
+          ...fields,
+        },
+        ScriptFailure
+      )
 
       expect(reply._tag).toBe('OmniFocusTaskIsProject')
       expect(reply.message).toContain('"Domestic/Housekeeping" itself')
@@ -341,54 +416,60 @@ describe('updateTask', () => {
   ])('%j is %s and changes nothing at all', (fields, error) => {
     const task = existing()
 
-    const reply = evaluate(updateTask, {
-      id: task.id.primaryKey,
-      name: 'Renamed',
-      ...fields,
-    })
+    const reply = evaluate(
+      updateTask,
+      {
+        id: task.id.primaryKey,
+        name: 'Renamed',
+        ...fields,
+      },
+      ScriptFailure
+    )
 
-    expect(reply._tag).toBe(error)
+    expect<string>(reply._tag).toBe(error)
     expect([task.name, moves]).toEqual(['Existing', []])
   })
 
   test('an unknown id is OmniFocusTaskNotFound', () => {
-    expect(evaluate(updateTask, { id: 'gone', name: 'x' })._tag).toBe(
-      'OmniFocusTaskNotFound'
-    )
+    expect(
+      evaluate(updateTask, { id: 'gone', name: 'x' }, ScriptFailure)._tag
+    ).toBe('OmniFocusTaskNotFound')
   })
 })
 
-describe('completeTasks', () => {
-  const daily = (name = 'Existing') =>
-    existing({
-      name,
-      deferDate: local(2026, 10, 27, 6, 0),
-      repetitionRule: new FakeRule(
-        'FREQ=DAILY',
-        null,
-        null,
-        Anchor.DeferDate,
-        null
-      ),
-    })
-  const complete = (...items: CompleteTasksParams['tasks']) =>
-    evaluate(completeTasks, { tasks: items })
+const daily = (name = 'Existing') =>
+  existing({
+    name,
+    deferDate: local(2026, 10, 27, 6, 0),
+    repetitionRule: new FakeRule(
+      'FREQ=DAILY',
+      null,
+      null,
+      Anchor.DeferDate,
+      null
+    ),
+  })
+const complete = <S extends Schema.Top>(
+  output: S,
+  ...items: CompleteTasksParams['tasks']
+) => evaluate(completeTasks, { tasks: items }, output)
 
+describe('completeTasks', () => {
   test('completes the occurrence the caller saw and returns the next one', () => {
     const task = daily()
 
-    const [result] = complete({
+    const [result] = complete(CompleteResults, {
       id: task.id.primaryKey,
       deferDate: '2026-10-27 06:00',
     }).results
 
-    expect(result.id).toBe(task.id.primaryKey)
-    expect(result.completed).toMatchObject({
+    expect(result?.id).toBe(task.id.primaryKey)
+    expect(result?.completed).toMatchObject({
       status: 'Completed',
       deferDate: '2026-10-27 06:00',
     })
-    expect(result.completed.id).not.toBe(task.id.primaryKey)
-    expect(result.next).toMatchObject({
+    expect(result?.completed?.id).not.toBe(task.id.primaryKey)
+    expect(result?.next).toMatchObject({
       id: task.id.primaryKey,
       status: 'Available',
       deferDate: '2026-10-28 06:00',
@@ -401,17 +482,13 @@ describe('completeTasks', () => {
     const shoes = existing({ name: 'Shoes on' })
 
     const reply = complete(
+      CompleteResults,
       { id: shoes.id.primaryKey },
       { id: stretch.id.primaryKey, deferDate: '2026-10-27 06:00' },
       { id: pack.id.primaryKey, deferDate: null }
     )
 
-    expect(
-      reply.results.map((r: { id: string; completed: { status: string } }) => [
-        r.id,
-        r.completed.status,
-      ])
-    ).toEqual([
+    expect(reply.results.map((r) => [r.id, r.completed?.status])).toEqual([
       [shoes.id.primaryKey, 'Completed'],
       [stretch.id.primaryKey, 'Completed'],
       [pack.id.primaryKey, 'Completed'],
@@ -422,7 +499,7 @@ describe('completeTasks', () => {
   test('a repeating task without a deferDate changes nothing, and the refusal gives the deferDate it is on now', () => {
     const task = daily('Stretch')
 
-    expect(complete({ id: task.id.primaryKey })).toEqual({
+    expect(complete(ScriptFailure, { id: task.id.primaryKey })).toEqual({
       _tag: 'OmniFocusOccurrenceRequired',
       message:
         '"Stretch" repeats, so give the deferDate you saw for it: 2026-10-27 06:00 if you mean the occurrence it is on now. Nothing changed.',
@@ -432,9 +509,12 @@ describe('completeTasks', () => {
 
   test('changes nothing once the task has moved on from the deferDate the caller saw', () => {
     const task = daily()
-    complete({ id: task.id.primaryKey, deferDate: '2026-10-27 06:00' })
+    complete(CompleteResults, {
+      id: task.id.primaryKey,
+      deferDate: '2026-10-27 06:00',
+    })
 
-    const reply = complete({
+    const reply = complete(ScriptFailure, {
       id: task.id.primaryKey,
       deferDate: '2026-10-27 06:00',
     })
@@ -453,6 +533,7 @@ describe('completeTasks', () => {
     const plain = existing({ name: 'Plain' })
 
     const reply = complete(
+      ScriptFailure,
       { id: fine.id.primaryKey },
       { id: moved.id.primaryKey, deferDate: '2026-10-26 06:00' },
       { id: 'gone' },
@@ -475,6 +556,7 @@ describe('completeTasks', () => {
     const task = daily()
 
     const reply = complete(
+      ScriptFailure,
       { id: task.id.primaryKey, deferDate: '2026-10-27 06:00' },
       { id: task.id.primaryKey, deferDate: '2026-10-27 06:00' }
     )
@@ -489,6 +571,7 @@ describe('completeTasks', () => {
     const nested = existing({ name: 'Floss', parent: step })
 
     const reply = complete(
+      ScriptFailure,
       { id: group.id.primaryKey, deferDate: '2026-10-27 06:00' },
       { id: nested.id.primaryKey }
     )
@@ -505,23 +588,26 @@ describe('completeTasks', () => {
     const task = existing()
 
     expect(
-      complete({ id: task.id.primaryKey, deferDate: '2026-10-27 06:00' })._tag
+      complete(ScriptFailure, {
+        id: task.id.primaryKey,
+        deferDate: '2026-10-27 06:00',
+      })._tag
     ).toBe('OmniFocusOccurrenceMoved')
     expect(
-      complete({ id: task.id.primaryKey, deferDate: null }).results[0].completed
-        .status
+      complete(CompleteResults, { id: task.id.primaryKey, deferDate: null })
+        .results[0]?.completed?.status
     ).toBe('Completed')
   })
 
   test('a task that does not repeat has no next occurrence, and completing it again changes nothing', () => {
     const task = existing()
 
-    const first = complete({ id: task.id.primaryKey })
-    const again = complete({ id: task.id.primaryKey })
+    const first = complete(CompleteResults, { id: task.id.primaryKey })
+    const again = complete(CompleteResults, { id: task.id.primaryKey })
 
     expect(first).toEqual(again)
-    expect(first.results[0].next).toBeNull()
-    expect(first.results[0].completed).toMatchObject({
+    expect(first.results[0]?.next).toBeNull()
+    expect(first.results[0]?.completed).toMatchObject({
       id: task.id.primaryKey,
       status: 'Completed',
     })
@@ -530,17 +616,17 @@ describe('completeTasks', () => {
   test('skip drops only this occurrence of a repeating task', () => {
     const task = daily()
 
-    const [result] = complete({
+    const [result] = complete(CompleteResults, {
       id: task.id.primaryKey,
       deferDate: '2026-10-27 06:00',
       skip: true,
     }).results
 
-    expect(result.completed).toMatchObject({
+    expect(result?.completed).toMatchObject({
       status: 'Dropped',
       deferDate: '2026-10-27 06:00',
     })
-    expect(result.next).toMatchObject({
+    expect(result?.next).toMatchObject({
       id: task.id.primaryKey,
       deferDate: '2026-10-28 06:00',
       repeat: { rule: 'FREQ=DAILY' },
@@ -548,23 +634,24 @@ describe('completeTasks', () => {
   })
 })
 
-describe('dropTasks', () => {
-  const drop = (...ids: readonly string[]) => evaluate(dropTasks, { ids })
+const drop = <S extends Schema.Top>(output: S, ...ids: readonly string[]) =>
+  evaluate(dropTasks, { ids }, output)
 
+describe('dropTasks', () => {
   test('drops plain and repeating tasks, keeping the repeat, and answers in the order given', () => {
     const plain = existing({ name: 'Plain' })
-    const daily = existing({
+    const stretch = existing({
       name: 'Stretch',
       deferDate: local(2026, 10, 27, 6, 0),
       repetitionRule: new FakeRule('FREQ=DAILY', null, null, null, null),
     })
     const before = tasks.length
 
-    const reply = drop(daily.id.primaryKey, plain.id.primaryKey)
+    const reply = drop(DroppedTasks, stretch.id.primaryKey, plain.id.primaryKey)
 
     expect(reply.tasks).toMatchObject([
       {
-        id: daily.id.primaryKey,
+        id: stretch.id.primaryKey,
         status: 'Dropped',
         deferDate: '2026-10-27 06:00',
         repeat: { rule: 'FREQ=DAILY' },
@@ -577,8 +664,8 @@ describe('dropTasks', () => {
   test('dropping a task again changes nothing', () => {
     const task = existing()
 
-    const first = drop(task.id.primaryKey)
-    const again = drop(task.id.primaryKey)
+    const first = drop(DroppedTasks, task.id.primaryKey)
+    const again = drop(DroppedTasks, task.id.primaryKey)
 
     expect(again).toEqual(first)
     expect(task.taskStatus).toBe(Status.Dropped)
@@ -587,7 +674,9 @@ describe('dropTasks', () => {
   test('a completed task is left completed', () => {
     const task = existing({ taskStatus: Status.Completed, completed: true })
 
-    expect(drop(task.id.primaryKey).tasks[0].status).toBe('Completed')
+    expect(drop(DroppedTasks, task.id.primaryKey).tasks[0]?.status).toBe(
+      'Completed'
+    )
     expect(task.completed).toBe(true)
   })
 
@@ -602,7 +691,7 @@ describe('dropTasks', () => {
       completed: true,
     })
 
-    drop(group.id.primaryKey)
+    drop(DroppedTasks, group.id.primaryKey)
 
     expect([group, open, nested, done].map((t) => t.taskStatus)).toEqual([
       Status.Dropped,
@@ -620,7 +709,12 @@ describe('dropTasks', () => {
       project: housekeeping,
     })
 
-    const reply = drop(fine.id.primaryKey, 'gone', root.id.primaryKey)
+    const reply = drop(
+      ScriptFailure,
+      fine.id.primaryKey,
+      'gone',
+      root.id.primaryKey
+    )
 
     expect(reply).toEqual({
       _tag: 'OmniFocusTaskNotFound',
@@ -634,12 +728,13 @@ describe('dropTasks', () => {
   })
 })
 
-describe('findTasks', () => {
-  const find = (args: FindTasksParams, limit = 100) =>
-    evaluate(findTasks, { ...args, limit })
-  const names = (reply: { tasks: readonly { name: string }[] }) =>
-    reply.tasks.map((t) => t.name)
+const find = (args: FindTasksParams, limit = 100) =>
+  evaluate(findTasks, { ...args, limit }, FoundTasks)
+const names = (reply: { tasks: readonly { name: string }[] }) =>
+  reply.tasks.map((t) => t.name)
+const at = (id: string) => projects.find((p) => p.id.primaryKey === id) ?? null
 
+describe('findTasks', () => {
   test('with nothing to match, every remaining task; closed ones only with includeClosed', () => {
     existing({ name: 'Open' })
     existing({ name: 'Done', taskStatus: Status.Completed })
@@ -680,8 +775,6 @@ describe('findTasks', () => {
   })
 
   test('a path names every project or tag that also has it as a name, but an id only its own', () => {
-    const at = (id: string) =>
-      projects.find((p) => p.id.primaryKey === id) ?? null
     const errands = tags.filter((t) => t.name === 'Errands')
     existing({ name: 'Weed', containingProject: at('garden') })
     existing({ name: 'Mow', containingProject: at('domestic-garden') })
@@ -695,8 +788,6 @@ describe('findTasks', () => {
   })
 
   test('a project matches closed projects too, every project with that name, and combines with the rest', () => {
-    const at = (id: string) =>
-      projects.find((p) => p.id.primaryKey === id) ?? null
     existing({ name: 'Home list', containingProject: at('home-shopping') })
     existing({ name: 'Work list', containingProject: at('work-shopping') })
     existing({ name: 'File taxes', containingProject: at('taxes') })
@@ -719,14 +810,18 @@ describe('findTasks', () => {
   })
 
   test('an unknown project or tag is refused rather than finding nothing', () => {
-    expect(find({ project: 'Nope' })._tag).toBe('OmniFocusProjectNotFound')
-    expect(find({ tag: 'Nope' })._tag).toBe('OmniFocusTagNotFound')
+    expect(
+      evaluate(findTasks, { project: 'Nope', limit: 100 }, ScriptFailure)._tag
+    ).toBe('OmniFocusProjectNotFound')
+    expect(
+      evaluate(findTasks, { tag: 'Nope', limit: 100 }, ScriptFailure)._tag
+    ).toBe('OmniFocusTagNotFound')
   })
 
   test.each([0, 100, 101])(
     'project and tag searches cap %i matching tasks at 100',
     (count) => {
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < count; i += 1) {
         existing({
           name: `Task ${i}`,
           containingProject: housekeeping,
@@ -755,7 +850,9 @@ describe('findTasks', () => {
 
 describe('scheduleSnapshot', () => {
   const snap = (args: ScheduleSnapshotParams = {}) =>
-    Schema.decodeUnknownSync(ScheduleSnapshot)(evaluate(scheduleSnapshot, args))
+    Schema.decodeUnknownSync(ScheduleSnapshot)(
+      evaluate(scheduleSnapshot, args, ScheduleSnapshot)
+    )
   const row = (task: { id: { primaryKey: string } }) =>
     snap().tasks.find((t) => t.id === task.id.primaryKey)
   const order = () => {
@@ -1004,7 +1101,7 @@ describe('scheduleSnapshot', () => {
     existing({ name: 'Bank', parent: errands })
     Object.assign(errands, { sequential: undefined })
 
-    expect(() => evaluate(scheduleSnapshot, {})).toThrow(
+    expect(() => evaluate(scheduleSnapshot, {}, ScheduleSnapshot)).toThrow(
       'OmniFocus gave no sequential flag for "Errands"'
     )
   })
@@ -1014,7 +1111,7 @@ describe('scheduleSnapshot', () => {
     inside(house, 'Sweep')
     Object.defineProperty(house, 'children', { value: [] })
 
-    expect(() => evaluate(scheduleSnapshot, {})).toThrow(
+    expect(() => evaluate(scheduleSnapshot, {}, ScheduleSnapshot)).toThrow(
       'OmniFocus does not list "Sweep"'
     )
   })
