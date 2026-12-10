@@ -124,7 +124,7 @@ describe('read scripts', () => {
     existing({ taskStatus: Status.Completed })
     existing({ taskStatus: Status.Dropped })
     const parent = existing({ taskStatus: Status.Next })
-    parent.children = [existing()]
+    existing({ parent })
 
     const reply = evaluate(snapshot, {})
 

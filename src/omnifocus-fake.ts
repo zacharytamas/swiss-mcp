@@ -10,6 +10,7 @@ const enumValue = (type: string, name: string) => ({
 export const Status = {
   Available: enumValue('Task.Status', 'Available'),
   Next: enumValue('Task.Status', 'Next'),
+  Blocked: enumValue('Task.Status', 'Blocked'),
   Completed: enumValue('Task.Status', 'Completed'),
   Dropped: enumValue('Task.Status', 'Dropped'),
 }
@@ -21,6 +22,12 @@ export const Anchor = {
   DeferDate: enumValue('Task.AnchorDateKey', 'DeferDate'),
   DueDate: enumValue('Task.AnchorDateKey', 'DueDate'),
   PlannedDate: enumValue('Task.AnchorDateKey', 'PlannedDate'),
+}
+
+export const TagStatus = {
+  Active: enumValue('Tag.Status', 'Active'),
+  OnHold: enumValue('Tag.Status', 'OnHold'),
+  Dropped: enumValue('Tag.Status', 'Dropped'),
 }
 
 interface FakeTag {
@@ -41,7 +48,7 @@ const tag = (
   get children() {
     return tags.filter((t) => t.parent === this)
   },
-  status: enumValue('Tag.Status', 'Active'),
+  status: TagStatus.Active,
 })
 
 export const ProjectStatus = {
@@ -128,8 +135,9 @@ class FakeTask {
   dueDate: Date | null = null
   plannedDate: Date | null = null
   tags: Array<FakeTag> = []
-  children: Array<FakeTask> = []
   parent: FakeTask | null = null
+  sequential = false
+  estimatedMinutes: number | null = null
   containingProject: FakeProject | null = null
   project: FakeProject | null = null
   repetitionRule: FakeRule | null = null
@@ -140,8 +148,24 @@ class FakeTask {
     this.containingProject = projects.find((p) => p.ending === position) ?? null
     tasks.push(this)
   }
-  get effectiveDeferDate() {
-    return this.deferDate
+  get children() {
+    return tasks.filter((t) => t.parent === this)
+  }
+  get effectiveDeferDate(): Date | null {
+    return this.deferDate ?? this.parent?.effectiveDeferDate ?? null
+  }
+  get effectiveDueDate(): Date | null {
+    return this.dueDate ?? this.parent?.effectiveDueDate ?? null
+  }
+  get effectiveCompletedDate(): Date | null {
+    return this.taskStatus === Status.Completed
+      ? new Date()
+      : (this.parent?.effectiveCompletedDate ?? null)
+  }
+  get effectiveDropDate(): Date | null {
+    return this.taskStatus === Status.Dropped
+      ? new Date()
+      : (this.parent?.effectiveDropDate ?? null)
   }
   addTags(more: ReadonlyArray<FakeTag>) {
     this.tags = [...this.tags, ...more.filter((t) => !this.tags.includes(t))]
