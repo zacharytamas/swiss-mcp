@@ -20,5 +20,10 @@ export default defineConfig({
       files: ['src/*-errors.ts'],
       rules: { 'unicorn/throw-new-error': 'off' },
     },
+    {
+      // These functions are serialized with toString and run inside OmniFocus, so helpers can't live at module scope.
+      files: ['src/omnifocus-scripts.ts'],
+      rules: { 'unicorn/consistent-function-scoping': 'off' },
+    },
   ],
 })
