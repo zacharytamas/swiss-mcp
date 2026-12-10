@@ -16,7 +16,7 @@ describe('paceTarget', () => {
     ['2026-03-31', 1, '2026-04-01'],
   ])('from %s with day %d is %s', (today, day, expected) => {
     expect(paceTarget(Temporal.PlainDate.from(today), day).toString()).toBe(
-      expected,
+      expected
     )
   })
 })
@@ -37,7 +37,7 @@ beforeAll(() => {
               detail: 'Unauthorized',
             },
           },
-          { status: 401 },
+          { status: 401 }
         )
       }
       if (pathname !== `/plans/${BUDGET}/months/current`) {
@@ -49,7 +49,7 @@ beforeAll(() => {
               detail: 'Resource not found',
             },
           },
-          { status: 404 },
+          { status: 404 }
         )
       }
       return Response.json({
@@ -68,12 +68,12 @@ beforeAll(() => {
     },
   })
 })
-afterAll(() => server.stop(true))
+afterAll(async () => await server.stop(true))
 
 const callPace = async (env: Record<string, string>) => {
   // bun test loads the repo's .env; drop every YNAB variable so a real token never reaches the server under test.
   const base = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('YNAB_')),
+    Object.entries(process.env).filter(([key]) => !key.startsWith('YNAB_'))
   )
   const reply = await requestOnce(
     'tools/call',
@@ -84,7 +84,7 @@ const callPace = async (env: Record<string, string>) => {
         SWISS_YNAB_API_URL: server.url.href.replace(/\/$/, ''),
         ...env,
       },
-    },
+    }
   )
   return reply.result
 }
@@ -97,8 +97,8 @@ describe('ynab_daily_pace', () => {
 
   test.each([
     [290, 0.29, 0.29],
-    [1000019, 1000.01, 1000.019],
-    [-300000, -300, -300],
+    [1_000_019, 1000.01, 1000.019],
+    [-300_000, -300, -300],
   ])(
     '%d milliunits over one day paces at %d',
     async (milliunits, dailyPace, readyToAssign) => {
@@ -114,7 +114,7 @@ describe('ynab_daily_pace', () => {
         readyToAssign,
         budgetId: BUDGET,
       })
-    },
+    }
   )
 
   test('rounds a share of a cent down, toward negative', async () => {

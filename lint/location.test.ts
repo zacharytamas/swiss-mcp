@@ -39,20 +39,20 @@ const flagged = (file: string) => {
         join(dir, file),
       ],
       // From the repo root, as bun run check runs it, so oxlint finds .oxlintrc.json and oxlint-tsgolint.
-      { cwd: join(import.meta.dir, '..') },
+      { cwd: join(import.meta.dir, '..') }
     )
     const report = JSON.parse(stdout.toString()) as {
-      diagnostics: Array<{
+      diagnostics: {
         code: string
-        labels: Array<{ span: { line: number } }>
-      }>
+        labels: { span: { line: number } }[]
+      }[]
     }
     expect(exitCode).toBe(report.diagnostics.length > 0 ? 1 : 0)
     return report.diagnostics
       .filter((d) => d.code.startsWith('location('))
       .map(
         (d) =>
-          `${d.labels[0]?.span.line} ${d.code === 'location(schema-location)' ? 'schema' : 'error'}`,
+          `${d.labels[0]?.span.line} ${d.code === 'location(schema-location)' ? 'schema' : 'error'}`
       )
       .sort()
   } finally {

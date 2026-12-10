@@ -26,7 +26,7 @@ interface OFTag {
   readonly id: { readonly primaryKey: string }
   readonly name: string
   readonly parent: OFTag | null
-  readonly children: ReadonlyArray<OFTag>
+  readonly children: readonly OFTag[]
   readonly status: Enum<'Tag.Status'>
 }
 
@@ -69,8 +69,8 @@ interface OFTask {
   readonly estimatedMinutes: number | null
   // A project's root task has the project's own setting.
   readonly sequential: boolean | undefined
-  readonly tags: ReadonlyArray<OFTag>
-  readonly children: ReadonlyArray<OFTask>
+  readonly tags: readonly OFTag[]
+  readonly children: readonly OFTask[]
   // For a task directly in a project, the project's root task.
   readonly parent: OFTask | null
   // For a project's own root task, the project itself.
@@ -78,8 +78,8 @@ interface OFTask {
   // Only on a project's own root task, which shares the project's id.
   readonly project: OFProject | null
   repetitionRule: OFRepetitionRule | null
-  addTags(tags: ReadonlyArray<OFTag>): void
-  removeTags(tags: ReadonlyArray<OFTag>): void
+  addTags(tags: readonly OFTag[]): void
+  removeTags(tags: readonly OFTag[]): void
   // For a repeating task, completes a clone and returns it; the task itself moves on to its next occurrence.
   markComplete(): OFTask
   drop(allOccurrences: boolean): void
@@ -97,7 +97,7 @@ declare const Task: {
     method: null,
     scheduleType: ScheduleType | null,
     anchorDateKey: AnchorDateKey | null,
-    catchUpAutomatically: boolean | null,
+    catchUpAutomatically: boolean | null
   ) => OFRepetitionRule
   readonly RepetitionScheduleType: Readonly<
     Record<'Regularly' | 'FromCompletion', ScheduleType>
@@ -114,26 +114,23 @@ declare const Project: {
 }
 declare const Perspective: {
   readonly Custom: {
-    readonly all: ReadonlyArray<{
+    readonly all: readonly {
       readonly identifier: string
       readonly name: string
       readonly archivedFilterRules: unknown
       readonly archivedTopLevelFilterAggregation: unknown
-    }>
+    }[]
   }
 }
 // Database order, inbox first.
-declare const flattenedTasks: ReadonlyArray<OFTask>
-declare const flattenedTags: ReadonlyArray<OFTag>
-declare const flattenedProjects: ReadonlyArray<OFProject>
-declare const flattenedFolders: ReadonlyArray<OFFolder>
+declare const flattenedTasks: readonly OFTask[]
+declare const flattenedTags: readonly OFTag[]
+declare const flattenedProjects: readonly OFProject[]
+declare const flattenedFolders: readonly OFFolder[]
 // Top-level tags.
-declare const tags: ReadonlyArray<OFTag>
+declare const tags: readonly OFTag[]
 declare const inbox: { readonly ending: unknown }
-declare const moveTasks: (
-  tasks: ReadonlyArray<OFTask>,
-  position: unknown,
-) => void
+declare const moveTasks: (tasks: readonly OFTask[], position: unknown) => void
 declare const settings: { objectForKey(key: string): unknown }
 
 // Helpers every script gets as its second argument.
@@ -154,15 +151,19 @@ const lib = () => {
   // A date-only value gets OmniFocus's own default time for that kind of date, stored like "06:00:00" or "17:00".
   const date = (
     value: string,
-    defaultTimeKey: 'DefaultStartTime' | 'DefaultDueTime',
+    defaultTimeKey: 'DefaultStartTime' | 'DefaultDueTime'
   ) => {
     const [day = '', time] = value.split(' ')
-    const [y = NaN, mo = NaN, d = NaN] = day.split('-').map(Number)
+    const [y = Number.NaN, mo = Number.NaN, d = Number.NaN] = day
+      .split('-')
+      .map(Number)
     const setting = String(settings.objectForKey(defaultTimeKey))
-    const [h = NaN, mi = NaN] = (time ?? setting).split(':').map(Number)
+    const [h = Number.NaN, mi = Number.NaN] = (time ?? setting)
+      .split(':')
+      .map(Number)
     if (!Number.isInteger(h) || !Number.isInteger(mi)) {
-      throw new Error(
-        `OmniFocus setting ${defaultTimeKey} is "${setting}", not a time of day`,
+      throw new TypeError(
+        `OmniFocus setting ${defaultTimeKey} is "${setting}", not a time of day`
       )
     }
     return new Date(y, mo - 1, d, h, mi)
@@ -171,14 +172,17 @@ const lib = () => {
   const enumName = (value: unknown) =>
     /: (\w+)\]$/.exec(String(value))?.[1] ?? String(value)
   const tagPath = (tag: OFTag) => {
-    const names: Array<string> = []
-    for (let at: OFTag | null = tag; at; at = at.parent) names.unshift(at.name)
+    const names: string[] = []
+    for (let at: OFTag | null = tag; at; at = at.parent) {
+      names.unshift(at.name)
+    }
     return names.join('/')
   }
   const folderPath = (folder: OFFolder) => {
-    const names: Array<string> = []
-    for (let at: OFFolder | null = folder; at; at = at.parent)
+    const names: string[] = []
+    for (let at: OFFolder | null = folder; at; at = at.parent) {
       names.unshift(at.name)
+    }
     return names.join('/')
   }
   const projectPath = (project: OFProject) =>
@@ -213,7 +217,7 @@ const lib = () => {
     ruleString: string,
     scheduleType: ScheduleType | null,
     anchorDateKey: AnchorDateKey | null,
-    catchUp: boolean | null,
+    catchUp: boolean | null
   ) => {
     try {
       return new Task.RepetitionRule(
@@ -221,12 +225,12 @@ const lib = () => {
         null,
         scheduleType,
         anchorDateKey,
-        catchUp,
+        catchUp
       )
-    } catch (e) {
+    } catch (error) {
       return fail(
         'OmniFocusRepeatInvalid',
-        `OmniFocus rejected the repeat rule "${ruleString}": ${String(e)}`,
+        `OmniFocus rejected the repeat rule "${ruleString}": ${String(error)}`
       )
     }
   }
@@ -256,17 +260,19 @@ const lib = () => {
     Task.byIdentifier(id) ??
     fail('OmniFocusTaskNotFound', `No OmniFocus task has the id "${id}".`)
   const checkEach = <T, R>(
-    items: ReadonlyArray<T>,
+    items: readonly T[],
     check: (item: T, at: number) => R,
-    verb: string,
+    verb: string
   ) => {
-    const problems: Array<ScriptFailure> = []
+    const problems: ScriptFailure[] = []
     const checked = items.flatMap((item, at) => {
       try {
         return [check(item, at)]
-      } catch (e) {
-        if (!(e instanceof Refusal)) throw e
-        problems.push(e.failure)
+      } catch (error) {
+        if (!(error instanceof Refusal)) {
+          throw error
+        }
+        problems.push(error.failure)
         return []
       }
     })
@@ -276,7 +282,7 @@ const lib = () => {
         first._tag,
         problems.length === 1
           ? `${first.message} Nothing changed.`
-          : `${problems.length} of the ${items.length} tasks can't be ${verb}, so nothing changed. ${problems.map((p) => `${p._tag}: ${p.message}`).join(' ')}`,
+          : `${problems.length} of the ${items.length} tasks can't be ${verb}, so nothing changed. ${problems.map((p) => `${p._tag}: ${p.message}`).join(' ')}`
       )
     }
     return checked
@@ -284,38 +290,40 @@ const lib = () => {
 
   // What the first test that matches anything matches.
   const firstMatch = <T>(
-    all: ReadonlyArray<T>,
-    ...tests: ReadonlyArray<(item: T) => boolean>
+    all: readonly T[],
+    ...tests: readonly ((item: T) => boolean)[]
   ) => {
     for (const test of tests) {
       const found = all.filter(test)
-      if (found.length > 0) return found
+      if (found.length > 0) {
+        return found
+      }
     }
     return []
   }
 
   // An id wins over a full path, and a full path over a name, so "Errands" is the top-level tag even if another tag is
   // also named Errands.
-  const tags = (refs: ReadonlyArray<string>) => {
+  const tags = (refs: readonly string[]) => {
     const all = flattenedTags.map((tag) => ({ tag, path: tagPath(tag) }))
     return refs.map((ref) => {
       const found = firstMatch(
         all,
         (t) => t.tag.id.primaryKey === ref,
         (t) => t.path === ref,
-        (t) => t.tag.name === ref,
+        (t) => t.tag.name === ref
       )
       const [only, ...others] = found
       if (only === undefined) {
         return fail(
           'OmniFocusTagNotFound',
-          `No OmniFocus tag has the id, path or name "${ref}". omnifocus_list_tags lists them, and omnifocus_create_tag makes a new one. Nothing changed.`,
+          `No OmniFocus tag has the id, path or name "${ref}". omnifocus_list_tags lists them, and omnifocus_create_tag makes a new one. Nothing changed.`
         )
       }
       if (others.length > 0) {
         return fail(
           'OmniFocusTagAmbiguous',
-          `"${ref}" could be any of ${found.map((t) => `${JSON.stringify(t.path)} (id ${t.tag.id.primaryKey})`).join(', ')}; give the full path or the id. Nothing changed.`,
+          `"${ref}" could be any of ${found.map((t) => `${JSON.stringify(t.path)} (id ${t.tag.id.primaryKey})`).join(', ')}; give the full path or the id. Nothing changed.`
         )
       }
       return only.tag
@@ -340,26 +348,26 @@ const lib = () => {
       all,
       (p) => p.project.id.primaryKey === ref,
       (p) => p.path === ref,
-      (p) => p.project.name === ref,
+      (p) => p.project.name === ref
     )
     const open = found.filter((p) => p.closed === null)
     const [only, ...others] = open
     if (found.length === 0) {
       return fail(
         'OmniFocusProjectNotFound',
-        `No OmniFocus project has the id, path or name "${ref}". omnifocus_list_projects lists them, and omnifocus_create_project makes a new one. Nothing changed.`,
+        `No OmniFocus project has the id, path or name "${ref}". omnifocus_list_projects lists them, and omnifocus_create_project makes a new one. Nothing changed.`
       )
     }
     if (only === undefined) {
       return fail(
         'OmniFocusProjectClosed',
-        `${found.map((p) => `The OmniFocus project "${p.path}" is ${p.closed}.`).join(' ')} Reactivate it in OmniFocus first if you mean to. Nothing changed.`,
+        `${found.map((p) => `The OmniFocus project "${p.path}" is ${p.closed}.`).join(' ')} Reactivate it in OmniFocus first if you mean to. Nothing changed.`
       )
     }
     if (others.length > 0) {
       return fail(
         'OmniFocusProjectAmbiguous',
-        `"${ref}" could be any of ${open.map((p) => `${JSON.stringify(p.path)} (id ${p.project.id.primaryKey})`).join(', ')}; give the full path or the id. Nothing changed.`,
+        `"${ref}" could be any of ${open.map((p) => `${JSON.stringify(p.path)} (id ${p.project.id.primaryKey})`).join(', ')}; give the full path or the id. Nothing changed.`
       )
     }
     return only.project
@@ -413,9 +421,11 @@ const run = <A>(makeLib: () => Lib, script: Script<A>, args: A) => {
   const omni = makeLib()
   try {
     return JSON.stringify(script(args, omni))
-  } catch (e) {
-    if (e instanceof omni.Refusal) return JSON.stringify(e.failure)
-    throw e
+  } catch (error) {
+    if (error instanceof omni.Refusal) {
+      return JSON.stringify(error.failure)
+    }
+    throw error
   }
 }
 
@@ -457,7 +467,7 @@ export const createTag: Script<CreateTagParams> = (args, omni) => {
   const [parent = null] =
     args.parent === undefined ? [] : omni.tags([args.parent])
   const existing = (parent === null ? tags : parent.children).find(
-    (t) => t.name === args.name,
+    (t) => t.name === args.name
   )
   if (existing !== undefined) {
     return { tag: omni.tagInfo(existing), created: false }
@@ -475,19 +485,19 @@ export const createProject: Script<CreateProjectParams> = (args, omni) => {
       flattenedFolders,
       (f) => f.id.primaryKey === ref,
       (f) => omni.folderPath(f) === ref,
-      (f) => f.name === ref,
+      (f) => f.name === ref
     )
     const [only, ...others] = found
     if (only === undefined) {
       return omni.fail(
         'OmniFocusFolderNotFound',
-        `No OmniFocus folder has the id, path or name "${ref}". Folders are never created. Nothing changed.`,
+        `No OmniFocus folder has the id, path or name "${ref}". Folders are never created. Nothing changed.`
       )
     }
     if (others.length > 0) {
       return omni.fail(
         'OmniFocusFolderAmbiguous',
-        `"${ref}" could be any of ${found.map((f) => `${JSON.stringify(omni.folderPath(f))} (id ${f.id.primaryKey})`).join(', ')}; give the full path or the id. Nothing changed.`,
+        `"${ref}" could be any of ${found.map((f) => `${JSON.stringify(omni.folderPath(f))} (id ${f.id.primaryKey})`).join(', ')}; give the full path or the id. Nothing changed.`
       )
     }
     folder = only
@@ -499,19 +509,21 @@ export const createProject: Script<CreateProjectParams> = (args, omni) => {
       (p.parentFolder?.id.primaryKey ?? null) ===
         (folder?.id.primaryKey ?? null) &&
       p.status !== Done &&
-      p.status !== Dropped,
+      p.status !== Dropped
   )
   if (existing !== undefined) {
     return { project: omni.projectInfo(existing), created: false }
   }
   const project = new Project(args.name, folder)
-  if (args.note !== undefined) project.note = args.note
+  if (args.note !== undefined) {
+    project.note = args.note
+  }
   return { project: omni.projectInfo(project), created: true }
 }
 
 export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
   args,
-  omni,
+  omni
 ) => {
   const { Completed, Dropped } = Task.Status
   const effectiveState = (t: OFTask) =>
@@ -519,9 +531,9 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
       ? 'completed'
       : t.taskStatus === Dropped || t.effectiveDropDate !== null
         ? 'dropped'
-        : t.effectiveCompletedDate !== null
-          ? 'completed'
-          : 'open'
+        : t.effectiveCompletedDate === null
+          ? 'open'
+          : 'completed'
   const isOpen = (t: OFTask) => effectiveState(t) === 'open'
 
   const memo = <R>(compute: (t: OFTask) => R) => {
@@ -529,7 +541,9 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
     return (t: OFTask) => {
       const id = t.id.primaryKey
       const hit = known.get(id)
-      if (hit !== undefined) return hit
+      if (hit !== undefined) {
+        return hit
+      }
       const made = compute(t)
       known.set(id, made)
       return made
@@ -537,8 +551,8 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
   }
   const container = memo((t) => {
     if (typeof t.sequential !== 'boolean') {
-      throw new Error(
-        `OmniFocus gave no sequential flag for "${t.name}" (id ${t.id.primaryKey}), so the order of the tasks in it is unknown.`,
+      throw new TypeError(
+        `OmniFocus gave no sequential flag for "${t.name}" (id ${t.id.primaryKey}), so the order of the tasks in it is unknown.`
       )
     }
     return {
@@ -547,18 +561,22 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
       open: t.children.filter(isOpen),
     }
   })
-  const placePredecessors: (t: OFTask) => ReadonlyArray<string> = memo((t) => {
-    const parent = t.parent
-    if (parent === null) return []
+  const placePredecessors: (t: OFTask) => readonly string[] = memo((t) => {
+    const { parent } = t
+    if (parent === null) {
+      return []
+    }
     const { sequential, open } = container(parent)
     const at = open.findIndex((c) => c.id.primaryKey === t.id.primaryKey)
     if (at === -1) {
       throw new Error(
-        `OmniFocus does not list "${t.name}" (id ${t.id.primaryKey}) among the remaining tasks in "${parent.name}", so its order is unknown.`,
+        `OmniFocus does not list "${t.name}" (id ${t.id.primaryKey}) among the remaining tasks in "${parent.name}", so its order is unknown.`
       )
     }
     const before = at > 0 ? open[at - 1] : undefined
-    if (sequential && before !== undefined) return [before.id.primaryKey]
+    if (sequential && before !== undefined) {
+      return [before.id.primaryKey]
+    }
     return parent.project === null ? placePredecessors(parent) : []
   })
   const finishingTasks = (group: OFTask) => {
@@ -570,19 +588,25 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
   const onHold = (status: unknown) => omni.enumName(status) === 'OnHold'
   const tagOnHold = (tag: OFTag) => {
     for (let at: OFTag | null = tag; at; at = at.parent) {
-      if (onHold(at.status)) return true
+      if (onHold(at.status)) {
+        return true
+      }
     }
     return false
   }
   // OmniFocus 4.10.1 reports an action group Blocked while any task inside it remains.
-  const availability = (t: OFTask, predecessorIds: ReadonlyArray<string>) => {
+  const availability = (t: OFTask, predecessorIds: readonly string[]) => {
     if (omni.enumName(t.taskStatus) !== 'Blocked') {
       return { blocked: false, reasons: [] }
     }
-    const reasons: Array<string> = []
+    const reasons: string[] = []
     const deferDate = t.effectiveDeferDate
-    if (deferDate !== null && deferDate > now) reasons.push('deferred')
-    if (predecessorIds.length > 0) reasons.push('predecessor')
+    if (deferDate !== null && deferDate > now) {
+      reasons.push('deferred')
+    }
+    if (predecessorIds.length > 0) {
+      reasons.push('predecessor')
+    }
     if (
       (t.containingProject !== null && onHold(t.containingProject.status)) ||
       t.tags.some(tagOnHold)
@@ -627,9 +651,9 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
 // a tag also matches the tags nested under it, as OmniFocus's own tag rules do.
 export const findTasks: Script<FindTasksParams & { limit: number }> = (
   args,
-  omni,
+  omni
 ) => {
-  const ids = (found: ReadonlyArray<{ id: { primaryKey: string } }>) =>
+  const ids = (found: readonly { id: { primaryKey: string } }[]) =>
     new Set(found.map((item) => item.id.primaryKey))
   const projectRef = args.project
   const projectIds =
@@ -639,13 +663,13 @@ export const findTasks: Script<FindTasksParams & { limit: number }> = (
           omni.firstMatch(
             flattenedProjects,
             (p) => p.id.primaryKey === projectRef,
-            (p) => omni.projectPath(p) === projectRef || p.name === projectRef,
-          ),
+            (p) => omni.projectPath(p) === projectRef || p.name === projectRef
+          )
         )
   if (projectIds?.size === 0) {
     omni.fail(
       'OmniFocusProjectNotFound',
-      `No OmniFocus project has the id, path or name "${projectRef}"; omnifocus_list_projects lists them.`,
+      `No OmniFocus project has the id, path or name "${projectRef}"; omnifocus_list_projects lists them.`
     )
   }
   const tagRef = args.tag
@@ -656,18 +680,20 @@ export const findTasks: Script<FindTasksParams & { limit: number }> = (
           omni.firstMatch(
             flattenedTags,
             (t) => t.id.primaryKey === tagRef,
-            (t) => omni.tagPath(t) === tagRef || t.name === tagRef,
-          ),
+            (t) => omni.tagPath(t) === tagRef || t.name === tagRef
+          )
         )
   if (tagIds?.size === 0) {
     omni.fail(
       'OmniFocusTagNotFound',
-      `No OmniFocus tag has the id, path or name "${tagRef}"; omnifocus_list_tags lists them.`,
+      `No OmniFocus tag has the id, path or name "${tagRef}"; omnifocus_list_tags lists them.`
     )
   }
   const tagged = (tag: OFTag) => {
     for (let at: OFTag | null = tag; at; at = at.parent) {
-      if (tagIds?.has(at.id.primaryKey)) return true
+      if (tagIds?.has(at.id.primaryKey)) {
+        return true
+      }
     }
     return false
   }
@@ -682,7 +708,7 @@ export const findTasks: Script<FindTasksParams & { limit: number }> = (
       (projectIds === null ||
         (t.containingProject !== null &&
           projectIds.has(t.containingProject.id.primaryKey))) &&
-      (tagIds === null || t.tags.some(tagged)),
+      (tagIds === null || t.tags.some(tagged))
   )
   return {
     tasks: found.slice(0, args.limit).map(omni.task),
@@ -703,7 +729,7 @@ export const createTask: Script<CreateTaskParams> = (args, omni) => {
     args.dueDate === undefined
       ? null
       : omni.date(args.dueDate, 'DefaultDueTime')
-  const repeat = args.repeat
+  const { repeat } = args
   const rule =
     repeat === undefined
       ? null
@@ -713,18 +739,22 @@ export const createTask: Script<CreateTaskParams> = (args, omni) => {
             ? null
             : omni.schedules[repeat.schedule],
           repeat.anchor === undefined ? null : omni.anchors[repeat.anchor],
-          repeat.catchUp ?? null,
+          repeat.catchUp ?? null
         )
 
   const task = new Task(
     args.name,
-    project === null ? inbox.ending : project.ending,
+    project === null ? inbox.ending : project.ending
   )
-  if (args.note !== undefined) task.note = args.note
+  if (args.note !== undefined) {
+    task.note = args.note
+  }
   task.addTags(tags)
   task.deferDate = deferDate
   task.dueDate = dueDate
-  if (rule !== null) task.repetitionRule = rule
+  if (rule !== null) {
+    task.repetitionRule = rule
+  }
   return { task: omni.task(task) }
 }
 
@@ -737,7 +767,7 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
     if (args[field] !== undefined) {
       omni.fail(
         'OmniFocusUpdateConflict',
-        `${field} is both given and cleared. Nothing changed.`,
+        `${field} is both given and cleared. Nothing changed.`
       )
     }
   }
@@ -748,7 +778,7 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
   ) {
     omni.fail(
       'OmniFocusTaskIsProject',
-      `"${task.name}" is the project "${omni.projectPath(task.project)}" itself, not a task in it, so it can't be moved. Nothing changed.`,
+      `"${task.name}" is the project "${omni.projectPath(task.project)}" itself, not a task in it, so it can't be moved. Nothing changed.`
     )
   }
   // null moves the task to the Inbox. A task already in the project, or already in the Inbox, is not moved, so it keeps
@@ -772,8 +802,9 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
 
   // A rule can't be edited in place, so a partial change is rebuilt on the fields of the existing rule.
   let rule: OFRepetitionRule | null | undefined
-  if (clear.includes('repeat')) rule = null
-  else if (args.repeat !== undefined) {
+  if (clear.includes('repeat')) {
+    rule = null
+  } else if (args.repeat !== undefined) {
     const change = args.repeat
     const old = task.repetitionRule
     const ruleString =
@@ -781,7 +812,7 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
       old?.ruleString ??
       omni.fail(
         'OmniFocusRepeatInvalid',
-        `"${task.name}" does not repeat yet, so repeat needs a rule. Nothing changed.`,
+        `"${task.name}" does not repeat yet, so repeat needs a rule. Nothing changed.`
       )
     rule = omni.repetitionRule(
       ruleString,
@@ -791,14 +822,20 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
       change.anchor === undefined
         ? (old?.anchorDateKey ?? null)
         : omni.anchors[change.anchor],
-      change.catchUp ?? old?.catchUpAutomatically ?? null,
+      change.catchUp ?? old?.catchUpAutomatically ?? null
     )
   }
 
-  if (args.name !== undefined) task.name = args.name
-  if (args.note !== undefined) task.note = args.note
+  if (args.name !== undefined) {
+    task.name = args.name
+  }
+  if (args.note !== undefined) {
+    task.note = args.note
+  }
   if (project === null) {
-    if (task.containingProject !== null) moveTasks([task], inbox.ending)
+    if (task.containingProject !== null) {
+      moveTasks([task], inbox.ending)
+    }
   } else if (
     project !== undefined &&
     task.containingProject?.id.primaryKey !== project.id.primaryKey
@@ -809,9 +846,15 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
     task.removeTags(task.tags)
     task.addTags(tags)
   }
-  if (deferDate !== undefined) task.deferDate = deferDate
-  if (dueDate !== undefined) task.dueDate = dueDate
-  if (rule !== undefined) task.repetitionRule = rule
+  if (deferDate !== undefined) {
+    task.deferDate = deferDate
+  }
+  if (dueDate !== undefined) {
+    task.dueDate = dueDate
+  }
+  if (rule !== undefined) {
+    task.repetitionRule = rule
+  }
   return { task: omni.task(task) }
 }
 
@@ -826,7 +869,7 @@ export const completeTasks: Script<CompleteTasksParams> = (args, omni) => {
     if (ids.indexOf(item.id) !== at) {
       omni.fail(
         'OmniFocusTasksOverlap',
-        `The task "${item.id}" is listed more than once; completing a repeating task twice would move it on twice.`,
+        `The task "${item.id}" is listed more than once; completing a repeating task twice would move it on twice.`
       )
     }
     const task = omni.find(item.id)
@@ -834,7 +877,7 @@ export const completeTasks: Script<CompleteTasksParams> = (args, omni) => {
       if (ids.includes(up.id.primaryKey)) {
         omni.fail(
           'OmniFocusTasksOverlap',
-          `"${task.name}" is inside "${up.name}", which is also listed, and completing it can complete "${up.name}" too. Complete "${up.name}" in a separate call if it is still open after.`,
+          `"${task.name}" is inside "${up.name}", which is also listed, and completing it can complete "${up.name}" too. Complete "${up.name}" in a separate call if it is still open after.`
         )
       }
     }
@@ -842,19 +885,19 @@ export const completeTasks: Script<CompleteTasksParams> = (args, omni) => {
     if (item.deferDate === undefined && task.repetitionRule !== null) {
       omni.fail(
         'OmniFocusOccurrenceRequired',
-        `"${task.name}" repeats, so give the deferDate you saw for it: ${current === null ? 'null' : current} if you mean the occurrence it is on now.`,
+        `"${task.name}" repeats, so give the deferDate you saw for it: ${current === null ? 'null' : current} if you mean the occurrence it is on now.`
       )
     }
     if (item.deferDate !== undefined && item.deferDate !== current) {
       omni.fail(
         'OmniFocusOccurrenceMoved',
-        `"${task.name}" is now deferred to ${current ?? 'no date'}, not ${item.deferDate ?? 'no date'}, so the occurrence you saw was probably already completed; read the task again before completing it.`,
+        `"${task.name}" is now deferred to ${current ?? 'no date'}, not ${item.deferDate ?? 'no date'}, so the occurrence you saw was probably already completed; read the task again before completing it.`
       )
     }
     if (item.skip === true && task.repetitionRule === null) {
       omni.fail(
         'OmniFocusNotRepeating',
-        `"${task.name}" does not repeat, so it has no occurrence to skip.`,
+        `"${task.name}" does not repeat, so it has no occurrence to skip.`
       )
     }
     return task
@@ -863,7 +906,7 @@ export const completeTasks: Script<CompleteTasksParams> = (args, omni) => {
   const checked = omni.checkEach(
     args.tasks,
     (item, at) => ({ item, task: check(item, at) }),
-    'completed',
+    'completed'
   )
 
   const { Dropped } = Task.Status
@@ -906,13 +949,17 @@ export const dropTasks: Script<DropTasksParams> = (args, omni) => {
       if (task.project !== null) {
         omni.fail(
           'OmniFocusTaskIsProject',
-          `"${task.name}" is the project "${omni.projectPath(task.project)}" itself, not a task in it, and dropping it here would drop the whole project.`,
+          `"${task.name}" is the project "${omni.projectPath(task.project)}" itself, not a task in it, and dropping it here would drop the whole project.`
         )
       }
       return task
     },
-    'dropped',
+    'dropped'
   )
-  for (const task of checked) if (!task.completed) task.drop(true)
+  for (const task of checked) {
+    if (!task.completed) {
+      task.drop(true)
+    }
+  }
   return { tasks: checked.map(omni.task) }
 }

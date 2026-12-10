@@ -31,13 +31,13 @@ const flagged = () => {
         join(dir, 'module.ts'),
       ],
       // From the repo root, as bun run check runs it, so oxlint finds .oxlintrc.json and oxlint-tsgolint.
-      { cwd: join(import.meta.dir, '..') },
+      { cwd: join(import.meta.dir, '..') }
     )
     const report = JSON.parse(stdout.toString()) as {
-      diagnostics: Array<{
+      diagnostics: {
         code: string
-        labels: Array<{ span: { line: number } }>
-      }>
+        labels: { span: { line: number } }[]
+      }[]
     }
     return report.diagnostics
       .filter((d) => d.code === 'effect(no-gen-wrapper)')

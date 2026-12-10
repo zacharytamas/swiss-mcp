@@ -1,10 +1,14 @@
 // JSON-RPC payloads arrive untyped; callers read the fields their tool returns.
-type Reply = { id: number; result?: any; error?: any }
+interface Reply {
+  id: number
+  result?: any
+  error?: any
+}
 
 // Spawns src/main.ts from the working directory and talks to it over stdio the way an MCP client does: one JSON-RPC
 // message per line. The caller kills the server; Bun does not kill a child when its parent exits.
 export const startServer = (
-  env: Record<string, string | undefined> = process.env,
+  env: Record<string, string | undefined> = process.env
 ) => {
   const server = Bun.spawn(['bun', '--no-env-file', 'src/main.ts'], {
     stdin: 'pipe',
@@ -17,7 +21,7 @@ export const startServer = (
   const failed = (async (): Promise<never> => {
     let buffer = ''
     for await (const chunk of server.stdout.pipeThrough(
-      new TextDecoderStream(),
+      new TextDecoderStream()
     )) {
       buffer += chunk
       for (let nl = buffer.indexOf('\n'); nl >= 0; nl = buffer.indexOf('\n')) {
@@ -32,7 +36,7 @@ export const startServer = (
 
   const send = async (message: object) => {
     await server.stdin.write(
-      `${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`,
+      `${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`
     )
   }
   let nextId = 1
@@ -41,7 +45,7 @@ export const startServer = (
     const { promise, resolve } = Promise.withResolvers<Reply>()
     waiting.set(id, resolve)
     await send({ id, method, params })
-    return Promise.race([promise, failed])
+    return await Promise.race([promise, failed])
   }
   const initialize = async (protocolVersion = '2025-06-18') => {
     await request('initialize', {
@@ -51,7 +55,13 @@ export const startServer = (
     })
     await send({ method: 'notifications/initialized' })
   }
-  return { initialize, request, kill: () => server.kill() }
+  return {
+    initialize,
+    request,
+    kill: () => {
+      server.kill()
+    },
+  }
 }
 
 // Starts a server, initializes it, sends one request, and kills the server once the reply arrives.
@@ -64,7 +74,7 @@ export const requestOnce = async (
   }: {
     env?: Record<string, string | undefined>
     protocolVersion?: string
-  } = {},
+  } = {}
 ) => {
   const server = startServer(env)
   try {

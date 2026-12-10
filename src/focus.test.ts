@@ -12,7 +12,7 @@ const UNLOCKED = `[ NULL ]  ASN:0x0-0x6c0fc09: (in front)
 `
 const LOCKED = UNLOCKED.replace('"com.t3tools.t3code"', '[ NULL ] ')
 
-type Reply = {
+interface Reply {
   readonly stdout: string
   readonly code: number
   readonly hang?: boolean
@@ -23,16 +23,19 @@ const bytes = (value: string) => Stream.succeed(new TextEncoder().encode(value))
 // Answers each command line with `reply`, recording it; a reply of `undefined` makes the spawn die, standing in for
 // a missing binary.
 const fakeSpawner = (reply: (line: string) => Reply | undefined) => {
-  const spawned: Array<string> = []
+  const spawned: string[] = []
   const layer = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(
     ChildProcessSpawner.make((command) =>
-      Effect.gen(function* () {
-        if (!ChildProcess.isStandardCommand(command))
+      Effect.gen(function* layer() {
+        if (!ChildProcess.isStandardCommand(command)) {
           return yield* Effect.die('piped command')
+        }
         const line = [command.command, ...command.args].join(' ')
         spawned.push(line)
         const r = reply(line)
-        if (r === undefined) return yield* Effect.die(new Error('ENOENT'))
+        if (r === undefined) {
+          return yield* Effect.die(new Error('ENOENT'))
+        }
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: r.hang
@@ -48,8 +51,8 @@ const fakeSpawner = (reply: (line: string) => Reply | undefined) => {
           getOutputFd: () => Stream.empty,
           unref: Effect.succeed(Effect.void),
         })
-      }),
-    ),
+      })
+    )
   )
   return { spawned, layer }
 }
@@ -60,15 +63,15 @@ const lsappinfo = (front: Reply | undefined, info: Reply | undefined) =>
       ? front
       : line === `/usr/bin/lsappinfo info -only bundleid ${ASN}`
         ? info
-        : { stdout: '', code: 1 },
+        : { stdout: '', code: 1 }
   )
 
-const run = <A>(
+const run = async <A>(
   layer: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>,
-  effect: Effect.Effect<A, never, Focus>,
+  effect: Effect.Effect<A, never, Focus>
 ) =>
-  Effect.runPromise(
-    effect.pipe(Effect.provide(Focus.layer.pipe(Layer.provide(layer)))),
+  await Effect.runPromise(
+    effect.pipe(Effect.provide(Focus.layer.pipe(Layer.provide(layer))))
   )
 
 const frontmost = Effect.flatMap(Focus, (focus) => focus.frontmost)
@@ -85,11 +88,11 @@ describe('Focus.frontmost', () => {
   test('looks up the front ASN, then its bundle id', async () => {
     const cli = lsappinfo(
       { stdout: `${ASN}\n`, code: 0 },
-      { stdout: UNLOCKED, code: 0 },
+      { stdout: UNLOCKED, code: 0 }
     )
 
     expect(await run(cli.layer, frontmost)).toEqual(
-      Option.some('com.t3tools.t3code'),
+      Option.some('com.t3tools.t3code')
     )
     expect(cli.spawned).toEqual([
       '/usr/bin/lsappinfo front',
@@ -121,9 +124,9 @@ describe('Focus.frontmost', () => {
 describe('Focus.activate', () => {
   test('opens the app by bundle id and swallows failures', async () => {
     const ok = fakeSpawner(() => ({ stdout: '', code: 0 }))
-    const missing = fakeSpawner(() => undefined)
+    const missing = fakeSpawner(() => {})
     const activate = Effect.flatMap(Focus, (focus) =>
-      focus.activate('com.t3tools.t3code'),
+      focus.activate('com.t3tools.t3code')
     )
 
     await run(ok.layer, activate)

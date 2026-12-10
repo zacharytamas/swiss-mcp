@@ -4,27 +4,27 @@ const fields = { shortcut: Schema.String, message: Schema.String }
 
 export class ShortcutInputInvalid extends Schema.TaggedError<ShortcutInputInvalid>()(
   'ShortcutInputInvalid',
-  fields,
+  fields
 ) {}
 
 export class ShortcutNotFound extends Schema.TaggedError<ShortcutNotFound>()(
   'ShortcutNotFound',
-  fields,
+  fields
 ) {}
 
 export class ShortcutFailed extends Schema.TaggedError<ShortcutFailed>()(
   'ShortcutFailed',
-  { ...fields, exitCode: Schema.Finite, stderr: Schema.String },
+  { ...fields, exitCode: Schema.Finite, stderr: Schema.String }
 ) {}
 
 export class ShortcutTimedOut extends Schema.TaggedError<ShortcutTimedOut>()(
   'ShortcutTimedOut',
-  { ...fields, timeoutMs: Schema.Finite },
+  { ...fields, timeoutMs: Schema.Finite }
 ) {}
 
 export class ShortcutOutputInvalid extends Schema.TaggedError<ShortcutOutputInvalid>()(
   'ShortcutOutputInvalid',
-  { ...fields, output: Schema.String },
+  { ...fields, output: Schema.String }
 ) {}
 
 export type ShortcutError =

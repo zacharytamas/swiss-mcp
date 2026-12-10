@@ -21,11 +21,18 @@ const isRunner = (node) =>
 
 // `Effect.gen(...)`, `Effect.gen(...).pipe(...)` or `Effect.scoped(Effect.gen(...))`, but not a run of one.
 const isGen = (node) => {
-  if (node?.type !== 'CallExpression') return false
-  if (isEffect(node.callee, 'gen')) return true
-  if (isRunner(node.callee) || node.arguments.some(isRunner)) return false
-  if (node.callee.type === 'MemberExpression' && !isEffect(node.callee))
+  if (node?.type !== 'CallExpression') {
+    return false
+  }
+  if (isEffect(node.callee, 'gen')) {
+    return true
+  }
+  if (isRunner(node.callee) || node.arguments.some(isRunner)) {
+    return false
+  }
+  if (node.callee.type === 'MemberExpression' && !isEffect(node.callee)) {
     return isGen(node.callee.object)
+  }
   return isEffect(node.callee) && isGen(node.arguments[0])
 }
 
@@ -33,10 +40,16 @@ const noGenWrapper = {
   create(context) {
     return {
       ArrowFunctionExpression(node) {
-        if (!node.expression || !isGen(node.body)) return
+        if (!node.expression || !isGen(node.body)) {
+          return
+        }
         let bound = node
-        while (wrappers.has(bound.parent.type)) bound = bound.parent
-        if (bound.parent.type !== 'VariableDeclarator') return
+        while (wrappers.has(bound.parent.type)) {
+          bound = bound.parent
+        }
+        if (bound.parent.type !== 'VariableDeclarator') {
+          return
+        }
         context.report({
           node: bound.parent.id,
           message:

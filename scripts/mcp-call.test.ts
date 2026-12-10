@@ -29,7 +29,7 @@ beforeAll(() => {
 afterAll(() => {
   for (const f of new Bun.Glob('*.pid').scanSync(dir)) {
     try {
-      process.kill(Number(readFileSync(join(dir, f), 'utf8')))
+      process.kill(Number(readFileSync(join(dir, f), 'utf-8')))
     } catch {}
   }
   rmSync(dir, { recursive: true, force: true })
@@ -53,7 +53,7 @@ const run = async (mode: string, args: string[]) => {
       },
       stdout: 'ignore',
       stderr: 'pipe',
-    },
+    }
   )
   const [code] = await Promise.all([
     proc.exited,

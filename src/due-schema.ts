@@ -15,7 +15,7 @@ const Name = Schema.String.check(Schema.isNonEmpty())
 const LocalDateTime = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, {
     message: 'must be YYYY-MM-DD HH:mm in local time',
-  }),
+  })
 )
   .annotate({
     description:
@@ -32,7 +32,7 @@ const LocalDateTime = Schema.String.check(
         back.getUTCMinutes() === mi
         ? undefined
         : `${s} does not exist`
-    }),
+    })
   )
 
 export const ByTitle = { title: Name }

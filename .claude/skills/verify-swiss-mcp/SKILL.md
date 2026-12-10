@@ -62,12 +62,12 @@ R=$($C <feature-id> <tool> '<json-args>')
 
 `call.sh` runs `bun --env-file=.env scripts/mcp-call.ts <tool> <json-args>`. That script spawns the server, initializes, sends one `tools/call` and kills the server. On stdout `call.sh` prints only the saved response file's path, so `R` holds it. On stderr it prints one summary line:
 
-| Summary                           | Meaning                                                                                                                                                                                                                          | Exit |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| `ok {…}`                          | `result.structuredContent`, cut to 600 characters                                                                                                                                                                                | 0    |
-| `isError {"error":…,"message":…}` | Tool failure. There is no `structuredContent`; the JSON is in `result.content[0].text`. `error` is a tag such as `SlackInputInvalid`, `SlackApiError:channel_not_found` or `ShortcutTimedOut`.                                   | 0    |
-| `rpc-error {"code":-32602,…}`     | The arguments failed the tool's Schema. The server rejected them before any Due or Slack call.                                                                                                                                   | 0    |
-| `transport-failure …`             | No usable reply. `mcp-call.ts` exits 1 when the server writes a non-JSON line or closes stdout, 2 when the arguments are not JSON (no server starts), and 124 after 300 s with no reply. Read the `.stderr.txt`. The step fails. | 1    |
+| Summary | Meaning | Exit |
+| --- | --- | --- |
+| `ok {…}` | `result.structuredContent`, cut to 600 characters | 0 |
+| `isError {"error":…,"message":…}` | Tool failure. There is no `structuredContent`; the JSON is in `result.content[0].text`. `error` is a tag such as `SlackInputInvalid`, `SlackApiError:channel_not_found` or `ShortcutTimedOut`. | 0 |
+| `rpc-error {"code":-32602,…}` | The arguments failed the tool's Schema. The server rejected them before any Due or Slack call. | 0 |
+| `transport-failure …` | No usable reply. `mcp-call.ts` exits 1 when the server writes a non-JSON line or closes stdout, 2 when the arguments are not JSON (no server starts), and 124 after 300 s with no reply. Read the `.stderr.txt`. The step fails. | 1 |
 
 Build JSON arguments with `jq -cn --arg`, never by pasting variables into a JSON string. Names can contain quotes.
 
@@ -119,13 +119,13 @@ Proof standards:
 
 ## Concurrency
 
-| Feature                       | Two runs at once                                                         |
-| ----------------------------- | ------------------------------------------------------------------------ |
-| Due reminders                 | Safe. Titles carry `$VERIFY_RUN`.                                        |
-| Due timers                    | Never. They act on one shared, user-named timer.                         |
-| Slack reading, Slack catch-up | Safe. Read-only.                                                         |
-| Slack reactions               | Never, in the same workspace. Both runs would race on the same reaction. |
-| Slack drafts                  | Safe. Each run posts its own messages.                                   |
+| Feature | Two runs at once |
+| --- | --- |
+| Due reminders | Safe. Titles carry `$VERIFY_RUN`. |
+| Due timers | Never. They act on one shared, user-named timer. |
+| Slack reading, Slack catch-up | Safe. Read-only. |
+| Slack reactions | Never, in the same workspace. Both runs would race on the same reaction. |
+| Slack drafts | Safe. Each run posts its own messages. |
 
 ## Cleanup
 

@@ -6,7 +6,7 @@ const ME = 'UME'
 const HOUR = 3600
 const now = Math.floor(Date.now() / 1000)
 const ts = (hoursAgo: number, n = 0) =>
-  `${now - hoursAgo * HOUR}.${String(100000 + n)}`
+  `${now - hoursAgo * HOUR}.${String(100_000 + n)}`
 
 // Mentions of me, by thread. Only `stillOpen` and `groupOnly` lack a later reply or reaction from me.
 const repliedRoot = ts(30, 1)
@@ -21,18 +21,18 @@ const earlyRoot = ts(41, 8)
 const floodedMention = ts(50, 9)
 // My activity: my message is reply 240 of a 250-message thread, past the 200-message activity cap.
 const longThread = ts(45, 10)
-const myLateReply = `${now - 44 * HOUR}.${String(500240)}`
+const myLateReply = `${now - 44 * HOUR}.${String(500_240)}`
 
 type Raw = Record<string, unknown>
 const reply = (root: string, i: number, user = 'UANN'): Raw => ({
-  ts: `${root.split('.')[0]}.${String(200000 + i)}`,
+  ts: `${root.split('.')[0]}.${String(200_000 + i)}`,
   thread_ts: root,
   user,
   text: `reply ${i}`,
 })
 const longReplies = (root: string, count: number, mineAt: number) =>
   Array.from({ length: count }, (_, i) =>
-    reply(root, i + 1, i + 1 === mineAt ? ME : 'UANN'),
+    reply(root, i + 1, i + 1 === mineAt ? ME : 'UANN')
   )
 const threads: Record<string, Raw[]> = {
   [repliedRoot]: [
@@ -79,7 +79,7 @@ const threads: Record<string, Raw[]> = {
             user: ME,
             text: 'I will ship it Friday',
           }
-        : reply(longThread, i + 1),
+        : reply(longThread, i + 1)
     ),
   ],
 }
@@ -100,7 +100,7 @@ const channels: Record<string, Raw[]> = {
   CFLOOD: [
     { ts: floodedMention, user: 'UANN', text: '<@UME> flooded' },
     ...Array.from({ length: 1100 }, (_, i) => ({
-      ts: `${now - 49 * HOUR}.${String(300000 + i)}`,
+      ts: `${now - 49 * HOUR}.${String(300_000 + i)}`,
       user: 'UBOB',
       text: `chatter ${i}`,
     })),
@@ -242,12 +242,12 @@ const channels: Record<string, Raw[]> = {
                 { type: 'text', text: 'Due ' },
                 {
                   type: 'date',
-                  timestamp: 1700000000,
+                  timestamp: 1_700_000_000,
                   format: '{date_short}',
                   fallback: 'Nov 14, 2023',
                 },
                 { type: 'text', text: ', starts ' },
-                { type: 'date', timestamp: 1700000000, format: '{time}' },
+                { type: 'date', timestamp: 1_700_000_000, format: '{time}' },
                 { type: 'text', text: ', ends ' },
                 { type: 'date', timestamp: 1e20, format: '{time}' },
                 { type: 'text', text: 'never' },
@@ -473,7 +473,7 @@ const channels: Record<string, Raw[]> = {
 const busyOld = ts(24, 11)
 for (let i = 0; i < 150; i++) {
   channels.CBUSY?.push({
-    ts: `${now - 60 - i}.${String(400000 + i)}`,
+    ts: `${now - 60 - i}.${String(400_000 + i)}`,
     user: 'UBOB',
     text: `Busy ${i}`,
   })
@@ -617,7 +617,7 @@ const api: Record<string, (p: URLSearchParams) => Raw> = {
           match(
             'CBIG',
             { ts: myLateReply, user: ME, text: 'I will ship it Friday' },
-            longThread,
+            longThread
           ),
         ]
       : q.startsWith('<@UME>')
@@ -676,20 +676,8 @@ const api: Record<string, (p: URLSearchParams) => Raw> = {
   // Two pages; the first holds a file, which the tool leaves out. Without full=true, Slack may leave out reactions
   // other people left, and this fake leaves them all out.
   'reactions.list': (p) =>
-    p.get('full') !== 'true'
-      ? {
-          items: [
-            {
-              type: 'message',
-              channel: 'CGEN',
-              message: {
-                ...reactedMessage,
-                reactions: [{ name: 'eyes', users: [ME], count: 2 }],
-              },
-            },
-          ],
-        }
-      : p.get('cursor') === 'page2'
+    p.get('full') === 'true'
+      ? p.get('cursor') === 'page2'
         ? {
             items: [
               { type: 'message', channel: 'CGEN', message: withReactions() },
@@ -711,7 +699,19 @@ const api: Record<string, (p: URLSearchParams) => Raw> = {
               { type: 'message', channel: 'CGEN', message: withReactions() },
             ],
             response_metadata: { next_cursor: 'page2' },
-          },
+          }
+      : {
+          items: [
+            {
+              type: 'message',
+              channel: 'CGEN',
+              message: {
+                ...reactedMessage,
+                reactions: [{ name: 'eyes', users: [ME], count: 2 }],
+              },
+            },
+          ],
+        },
 }
 
 beforeAll(() => {
@@ -730,30 +730,32 @@ beforeAll(() => {
       return Response.json(
         handler
           ? { ok: true, ...handler(params) }
-          : { ok: false, error: 'unknown_method' },
+          : { ok: false, error: 'unknown_method' }
       )
     },
   })
 })
-afterAll(() => server.stop(true))
+afterAll(async () => await server.stop(true))
 
 // Calls one tool on src/main.ts against the fake Slack and returns its result.
 const callTool = async (
   name: string,
   args: object,
-  token: string | null = 'xoxp-test',
+  token: string | null = 'xoxp-test'
 ) => {
   // bun test loads the repo's .env into process.env; drop every Slack variable so the real token never reaches the
   // server under test, then set only what this call needs.
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('SLACK_')),
+    Object.entries(process.env).filter(([key]) => !key.startsWith('SLACK_'))
   )
   env.SWISS_SLACK_API_URL = server.url.href.replace(/\/$/, '')
-  if (token !== null) env.SLACK_USER_TOKEN = token
+  if (token !== null) {
+    env.SLACK_USER_TOKEN = token
+  }
   const reply = await requestOnce(
     'tools/call',
     { name, arguments: args },
-    { env },
+    { env }
   )
   // 2025-06-18 answers invalid arguments with a JSON-RPC error instead of a result.
   return reply.result ?? { error: reply.error }
@@ -777,7 +779,7 @@ describe('slack_unanswered_mentions', () => {
           via: u.via,
           ts: u.message.ts,
           text: u.message.text,
-        }),
+        })
       ),
     }).toEqual({
       searchedFor: ['<@UME>', '<!subteam^SENG>', '"Zach"'],
@@ -833,7 +835,7 @@ describe('slack_unanswered_mentions defaults', () => {
       const result = await callTool('slack_my_activity', { since })
 
       expect(JSON.stringify(result)).toContain(`${since} does not exist`)
-    },
+    }
   )
 })
 
@@ -844,7 +846,7 @@ test('slack_read_channel reports the reaction count Slack gives, not the length 
   })
 
   const reacted = result.structuredContent.messages.find(
-    (m: { text: string }) => m.text === '@Zach Tamas fyi',
+    (m: { text: string }) => m.text === '@Zach Tamas fyi'
   )
   expect(reacted.reactions).toEqual([{ name: 'eyes', count: 12, byMe: true }])
 })
@@ -865,13 +867,13 @@ describe('messages whose content is outside text', () => {
       limit: 200,
     })
     return result.structuredContent.messages.find(
-      (m: { ts: string }) => m.ts === at,
+      (m: { ts: string }) => m.ts === at
     ).text
   }
 
   test('an empty-text post shows its header and section blocks, links resolved, and no button labels', async () => {
     expect(await textAt(ts(3, 14))).toBe(
-      'Incident\nDegraded [Actions](https://githubstatus.com)',
+      'Incident\nDegraded [Actions](https://githubstatus.com)'
     )
   })
 
@@ -885,13 +887,13 @@ describe('messages whose content is outside text', () => {
 
   test('an empty-text rich text post resolves mentions and links, keeps its lines, and skips what it cannot read', async () => {
     expect(await textAt(ts(3, 17))).toBe(
-      'Shipped, thanks @Zach Tamas in [Build | Deploy](https://ci.example.com) (details)\n#cgen',
+      'Shipped, thanks @Zach Tamas in [Build | Deploy](https://ci.example.com) (details)\n#cgen'
     )
   })
 
   test('plain_text in header, fields and context stays literal while mrkdwn resolves', async () => {
     expect(await textAt(ts(3, 18))).toBe(
-      'Ping <@UME>\na & b <#CGEN>\nby @Zach Tamas',
+      'Ping <@UME>\na & b <#CGEN>\nby @Zach Tamas'
     )
   })
 
@@ -899,7 +901,7 @@ describe('messages whose content is outside text', () => {
     const result = await callTool('slack_search_messages', { query: '"Jira"' })
 
     expect(result.structuredContent.messages[0].text).toBe(
-      'PROJ-1 created: Fix login',
+      'PROJ-1 created: Fix login'
     )
   })
 
@@ -909,19 +911,19 @@ describe('messages whose content is outside text', () => {
     })
 
     expect(result.structuredContent.messages[0].text).toBe(
-      'Jira Cloud\nPROJ-2\nStatus: In Progress\nAssignee: @Zach Tamas\nProject Atlas\nDeploy *done*',
+      'Jira Cloud\nPROJ-2\nStatus: In Progress\nAssignee: @Zach Tamas\nProject Atlas\nDeploy *done*'
     )
   })
 
   test('a markdown block and rich text dates are readable', async () => {
     expect(await textAt(ts(3, 19))).toBe(
-      '**Release** notes\nDue Nov 14, 2023, starts 2023-11-14T22:13:20.000Z, ends never',
+      '**Release** notes\nDue Nov 14, 2023, starts 2023-11-14T22:13:20.000Z, ends never'
     )
   })
 
   test('images and videos show their alt text or title, in context and as blocks', async () => {
     expect(await textAt(ts(3, 20))).toBe(
-      '[image: degraded_performance] API Requests\n[image: Chart <1h>]\n[video: Demo <v2>]',
+      '[image: degraded_performance] API Requests\n[image: Chart <1h>]\n[video: Demo <v2>]'
     )
   })
 
@@ -939,7 +941,7 @@ describe('messages whose content is outside text', () => {
 
   test('a table block shows its cell text, one row per line', async () => {
     expect(await textAt(ts(3, 24))).toBe(
-      'Item\nWidgets | 12 | 1,234 | [spec](https://example.com)',
+      'Item\nWidgets | 12 | 1,234 | [spec](https://example.com)'
     )
   })
 
@@ -965,13 +967,13 @@ describe('messages whose content is outside text', () => {
 
   test('a fenced block keeps its own lines between the prose around it', async () => {
     expect(await textAt(ts(3, 30))).toBe(
-      'before @Zach Tamas\n```\n<@UME>\n```\nafter',
+      'before @Zach Tamas\n```\n<@UME>\n```\nafter'
     )
   })
 
   test('a quote keeps its own lines between the prose around it', async () => {
     expect(await textAt(ts(3, 31))).toBe(
-      'before\n> one @Zach Tamas\n> two\nafter',
+      'before\n> one @Zach Tamas\n> two\nafter'
     )
   })
 
@@ -981,19 +983,19 @@ describe('messages whose content is outside text', () => {
 
   test('a link Slack auto-linked inside code shows as the text Slack displays', async () => {
     expect(await textAt(ts(3, 33))).toBe(
-      'see `github.com/ruby/json` and `https://ex.test/a` or `bob@ex.test` for @Zach Tamas\n```\npulled "ecr.test/app:v1"\n```',
+      'see `github.com/ruby/json` and `https://ex.test/a` or `bob@ex.test` for @Zach Tamas\n```\npulled "ecr.test/app:v1"\n```'
     )
   })
 
   test('link markup typed as escaped text inside code stays as written', async () => {
     expect(await textAt(ts(3, 34))).toBe(
-      'typed `<https://ex.test/a|literal>` and `&lt;b&gt;`\n```\n<mailto:a@b.c>\n```',
+      'typed `<https://ex.test/a|literal>` and `&lt;b&gt;`\n```\n<mailto:a@b.c>\n```'
     )
   })
 
   test('styled rich text keeps its bold, code, italic and strike', async () => {
     expect(await textAt(ts(3, 35))).toBe(
-      '*Total* via `sum()`, _~not~_ *@Zach Tamas*',
+      '*Total* via `sum()`, _~not~_ *@Zach Tamas*'
     )
   })
 
@@ -1012,8 +1014,8 @@ test('mentions newer than minAgeHours do not use up the limit before older ones 
 
   expect(
     result.structuredContent.unanswered.map(
-      (u: { message: { ts: string } }) => u.message.ts,
-    ),
+      (u: { message: { ts: string } }) => u.message.ts
+    )
   ).toContain(busyOld)
 })
 
@@ -1057,7 +1059,7 @@ describe('slack_my_activity', () => {
 
     const [conversation, ...rest] = result.structuredContent.conversations
     const mine = conversation.messages.filter(
-      (m: { fromMe: boolean }) => m.fromMe,
+      (m: { fromMe: boolean }) => m.fromMe
     )
     expect({
       others: rest.length,
@@ -1142,14 +1144,14 @@ describe('reactions', () => {
   })
 
   test('adding a reaction twice changes it once, and removing it twice removes it once', async () => {
-    const add = () =>
-      callTool('slack_add_reaction', {
+    const add = async () =>
+      await callTool('slack_add_reaction', {
         channel: 'CGEN',
         ts: '1700000000.000001',
         name: ':tada:',
       })
-    const remove = () =>
-      callTool('slack_remove_reaction', { permalink: link, name: 'tada' })
+    const remove = async () =>
+      await callTool('slack_remove_reaction', { permalink: link, name: 'tada' })
 
     const added = [
       (await add()).structuredContent,
@@ -1177,11 +1179,11 @@ describe('reactions', () => {
         permalink: link,
         name: 'eyes',
       },
-      'xoxp-revoked',
+      'xoxp-revoked'
     )
 
     expect(JSON.parse(result.content[0].text).error).toBe(
-      'SlackApiError:invalid_auth',
+      'SlackApiError:invalid_auth'
     )
   })
 
@@ -1191,8 +1193,8 @@ describe('reactions', () => {
 
     expect(
       result.structuredContent.messages.map(
-        (m: { channel: { id: string }; ts: string }) => [m.channel.id, m.ts],
-      ),
+        (m: { channel: { id: string }; ts: string }) => [m.channel.id, m.ts]
+      )
     ).toEqual([
       ['CGEN', '1700000000.000001'],
       ['CRAND', '1700000000.000002'],
@@ -1209,7 +1211,7 @@ describe('reactions', () => {
     const result = await callTool('slack_list_my_reactions', { limit: 2 })
 
     expect(
-      result.structuredContent.messages.map((m: { ts: string }) => m.ts),
+      result.structuredContent.messages.map((m: { ts: string }) => m.ts)
     ).toEqual(['1700000000.000001', '1700000000.000002'])
   })
 
@@ -1249,7 +1251,7 @@ test('slack_resolve lists an unknown ID as unresolved but fails the call on a to
   const revoked = await callTool(
     'slack_resolve',
     { ids: ['UEXT', 'UGONE'] },
-    'xoxp-revoked',
+    'xoxp-revoked'
   )
 
   expect({
@@ -1291,14 +1293,14 @@ test('a missing token is a tool error telling the user which variable to set', a
 test('parsePermalink reads channel, ts and the thread of a reply link', () => {
   expect(
     parsePermalink(
-      'https://acme.slack.com/archives/C024BE91L/p1508284197000015?thread_ts=1508280000.000100&cid=C024BE91L',
-    ),
+      'https://acme.slack.com/archives/C024BE91L/p1508284197000015?thread_ts=1508280000.000100&cid=C024BE91L'
+    )
   ).toEqual({
     channel: 'C024BE91L',
     ts: '1508284197.000015',
     threadTs: '1508280000.000100',
   })
   expect(
-    parsePermalink('https://acme.slack.com/archives/C024BE91L'),
+    parsePermalink('https://acme.slack.com/archives/C024BE91L')
   ).toBeUndefined()
 })

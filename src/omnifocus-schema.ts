@@ -22,7 +22,7 @@ import {
 const LocalMinute = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, {
     message: 'must be YYYY-MM-DD HH:mm in local time',
-  }),
+  })
 )
 // JS Date would roll "2026-02-30" forward to March 2, so the written fields must read back unchanged.
 const exists = Schema.makeFilter<string>((s) => {
@@ -42,7 +42,7 @@ const LocalDate = (defaultTime: string) =>
   Schema.String.check(
     Schema.isPattern(/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/, {
       message: 'must be YYYY-MM-DD or YYYY-MM-DD HH:mm in local time',
-    }),
+    })
   )
     .annotate({
       description: `Local date on this Mac as YYYY-MM-DD HH:mm (e.g. 2026-10-27 09:30), or YYYY-MM-DD for OmniFocus's ${defaultTime} on that day.`,
@@ -99,7 +99,7 @@ const TagTree = Schema.Array(
     id: Schema.String,
     name: Schema.String,
     parentId: Schema.NullOr(Schema.String),
-  }),
+  })
 )
 
 export const PerspectiveList = Schema.Struct({
@@ -116,7 +116,7 @@ export const Snapshot = Schema.Struct({
       tagIds: Schema.Array(Schema.String),
       leaf: Schema.Boolean,
       effectiveDeferDate: Schema.NullOr(LocalMinute),
-    }),
+    })
   ),
   perspectives: Schema.Array(RawPerspective),
 })
@@ -175,7 +175,7 @@ export const CompleteResults = Schema.Struct({
         description:
           'The task again with its next occurrence, or null when it does not repeat (any more).',
       }),
-    }),
+    })
   ).annotate({ description: 'One per task, in the order given.' }),
 })
 
@@ -208,10 +208,10 @@ const Omittable = <S extends Schema.Top>(s: S) =>
   Schema.optionalKey(Schema.NullOr(Schema.toEncoded(s))).pipe(
     Schema.decodeTo(Schema.optionalKey(s), {
       decode: SchemaGetter.transformOptional(
-        Option.filter(Predicate.isNotNull),
+        Option.filter(Predicate.isNotNull)
       ),
       encode: SchemaGetter.passthroughSupertype(),
-    }),
+    })
   )
 
 const TaskName = NonEmpty
@@ -234,19 +234,19 @@ const RepeatOptions = {
     Schedule.annotate({
       description:
         "regularly: the next occurrence follows the assigned dates. fromCompletion: it is counted from when this one is completed or dropped. Omit for OmniFocus's default.",
-    }),
+    })
   ),
   anchor: Omittable(
     Anchor.annotate({
       description:
         "The date OmniFocus uses to work out the next occurrence. Omit for OmniFocus's default.",
-    }),
+    })
   ),
   catchUp: Omittable(
     Schema.Boolean.annotate({
       description:
         "Whether completing or dropping skips any occurrences already in the past (schedule regularly only). Omit for OmniFocus's default.",
-    }),
+    })
   ),
 }
 const Rule = NonEmpty.annotate({
@@ -283,11 +283,11 @@ export const UpdateTaskParams = Schema.Struct({
   repeat: Omittable(Schema.Struct({ rule: Omittable(Rule), ...RepeatOptions })),
   clear: Omittable(
     Schema.Array(
-      Schema.Literals(['deferDate', 'dueDate', 'repeat', 'project']),
+      Schema.Literals(['deferDate', 'dueDate', 'repeat', 'project'])
     ).annotate({
       description:
         'Fields to remove from the task; project moves it to the Inbox. A field named here must not also be given a value.',
-    }),
+    })
   ),
 })
 export type UpdateTaskParams = typeof UpdateTaskParams.Type
@@ -298,7 +298,7 @@ export const CreateTagParams = Schema.Struct({
     NonEmpty.annotate({
       description:
         'The tag to put it in, by id, by full path such as "Slot", or by a name only one tag has. Left out, the new tag is top-level.',
-    }),
+    })
   ),
 })
 export type CreateTagParams = typeof CreateTagParams.Type
@@ -309,7 +309,7 @@ export const CreateProjectParams = Schema.Struct({
     NonEmpty.annotate({
       description:
         'The folder to put it in, by id, by full path such as "Domestic", or by a name only one folder has. Folders are never created. Left out, the project is top-level.',
-    }),
+    })
   ),
   note: Omittable(Schema.String),
 })
@@ -319,25 +319,25 @@ export const FindTasksParams = Schema.Struct({
   text: Omittable(
     NonEmpty.annotate({
       description: 'Part of the task name, in any case.',
-    }),
+    })
   ),
   project: Omittable(
     NonEmpty.annotate({
       description:
         'A project by id, by full path such as "Domestic/Housekeeping", or by name. Every project it could name counts, closed ones included.',
-    }),
+    })
   ),
   tag: Omittable(
     NonEmpty.annotate({
       description:
         'A tag by id, by full path such as "Slot/Morning", or by name. Every tag it could name counts, and so do the tags nested under them.',
-    }),
+    })
   ),
   includeClosed: Omittable(
     Schema.Boolean.annotate({
       description:
         'true also finds completed and dropped tasks. Left out, only remaining ones.',
-    }),
+    })
   ),
 })
 export type FindTasksParams = typeof FindTasksParams.Type
@@ -389,15 +389,15 @@ export const CompleteTasksParams = Schema.Struct({
         Schema.NullOr(LocalMinute).annotate({
           description:
             "The task's deferDate exactly as a tool last returned it (YYYY-MM-DD HH:mm, or null if it had none). Required for a repeating task; may be left out for one that does not repeat.",
-        }),
+        })
       ),
       skip: Omittable(
         Schema.Boolean.annotate({
           description:
             'true drops just this occurrence of a repeating task instead of completing it, so the task moves on to its next occurrence. Only for a task that repeats.',
-        }),
+        })
       ),
-    }),
+    })
   ).check(Schema.isMinLength(1)),
 })
 export type CompleteTasksParams = typeof CompleteTasksParams.Type
@@ -418,7 +418,7 @@ export const ScheduleSnapshotParams = Schema.Struct({
     Schema.Array(TaskId).annotate({
       description:
         'Tasks to report in tracked as open, completed, dropped or notFound. They do not narrow tasks, which always lists every remaining action.',
-    }),
+    })
   ),
 })
 export type ScheduleSnapshotParams = typeof ScheduleSnapshotParams.Type
@@ -426,8 +426,8 @@ export type ScheduleSnapshotParams = typeof ScheduleSnapshotParams.Type
 const Instant = Schema.String.check(
   Schema.isPattern(
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/,
-    { message: 'must be an ISO 8601 instant such as 2026-10-27T05:00:00.000Z' },
-  ),
+    { message: 'must be an ISO 8601 instant such as 2026-10-27T05:00:00.000Z' }
+  )
 )
 
 const ScheduledTask = Schema.Struct({
@@ -444,7 +444,7 @@ const ScheduledTask = Schema.Struct({
   availability: Schema.Struct({
     blocked: Schema.Boolean,
     reasons: Schema.Array(
-      Schema.Literals(['deferred', 'predecessor', 'onHold', 'unknown']),
+      Schema.Literals(['deferred', 'predecessor', 'onHold', 'unknown'])
     ),
   }).annotate({
     description:
@@ -466,21 +466,23 @@ export const ScheduleSnapshot = Schema.Struct({
         description:
           'open includes blocked and deferred tasks, and a repeating task that moved on to its next occurrence. A task inside a completed or dropped action group or project is completed or dropped too.',
       }),
-    }),
+    })
   ).annotate({
     description: 'One per distinct trackedTaskIds entry, in the order given.',
   }),
 }).check(
   Schema.makeFilter(({ tasks }) => {
     const ids = new Set(tasks.map((t) => t.id))
-    if (ids.size !== tasks.length) return 'a task is listed more than once'
+    if (ids.size !== tasks.length) {
+      return 'a task is listed more than once'
+    }
     const missing = tasks.flatMap((t) =>
-      t.predecessorIds.filter((id) => !ids.has(id)),
+      t.predecessorIds.filter((id) => !ids.has(id))
     )
     return missing.length === 0
       ? undefined
       : `predecessorIds name tasks that are not listed: ${missing.join(', ')}`
-  }),
+  })
 )
 
 export const ToolFailure = Schema.Struct({

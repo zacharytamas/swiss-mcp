@@ -21,11 +21,11 @@ import {
   tags,
   tasks,
 } from './omnifocus-fake.ts'
-import {
-  type CompleteTasksParams,
-  type FindTasksParams,
-  ScheduleSnapshot,
-  type ScheduleSnapshotParams,
+import { ScheduleSnapshot } from './omnifocus-schema.ts'
+import type {
+  CompleteTasksParams,
+  FindTasksParams,
+  ScheduleSnapshotParams,
 } from './omnifocus-schema.ts'
 import {
   completeTasks,
@@ -223,7 +223,7 @@ describe('updateTask', () => {
         null,
         Schedule.FromCompletion,
         Anchor.DeferDate,
-        false,
+        false
       ),
     })
     ruleCalls.length = 0
@@ -326,7 +326,7 @@ describe('updateTask', () => {
       expect(reply._tag).toBe('OmniFocusTaskIsProject')
       expect(reply.message).toContain('"Domestic/Housekeeping" itself')
       expect([task.name, moves]).toEqual(['Existing', []])
-    },
+    }
   )
 
   test.each([
@@ -353,7 +353,7 @@ describe('updateTask', () => {
 
   test('an unknown id is OmniFocusTaskNotFound', () => {
     expect(evaluate(updateTask, { id: 'gone', name: 'x' })._tag).toBe(
-      'OmniFocusTaskNotFound',
+      'OmniFocusTaskNotFound'
     )
   })
 })
@@ -368,7 +368,7 @@ describe('completeTasks', () => {
         null,
         null,
         Anchor.DeferDate,
-        null,
+        null
       ),
     })
   const complete = (...items: CompleteTasksParams['tasks']) =>
@@ -403,14 +403,14 @@ describe('completeTasks', () => {
     const reply = complete(
       { id: shoes.id.primaryKey },
       { id: stretch.id.primaryKey, deferDate: '2026-10-27 06:00' },
-      { id: pack.id.primaryKey, deferDate: null },
+      { id: pack.id.primaryKey, deferDate: null }
     )
 
     expect(
       reply.results.map((r: { id: string; completed: { status: string } }) => [
         r.id,
         r.completed.status,
-      ]),
+      ])
     ).toEqual([
       [shoes.id.primaryKey, 'Completed'],
       [stretch.id.primaryKey, 'Completed'],
@@ -456,12 +456,12 @@ describe('completeTasks', () => {
       { id: fine.id.primaryKey },
       { id: moved.id.primaryKey, deferDate: '2026-10-26 06:00' },
       { id: 'gone' },
-      { id: plain.id.primaryKey, skip: true },
+      { id: plain.id.primaryKey, skip: true }
     )
 
     expect(reply._tag).toBe('OmniFocusOccurrenceMoved')
     expect(reply.message).toBe(
-      '3 of the 4 tasks can\'t be completed, so nothing changed. OmniFocusOccurrenceMoved: "Moved" is now deferred to 2026-10-27 06:00, not 2026-10-26 06:00, so the occurrence you saw was probably already completed; read the task again before completing it. OmniFocusTaskNotFound: No OmniFocus task has the id "gone". OmniFocusNotRepeating: "Plain" does not repeat, so it has no occurrence to skip.',
+      '3 of the 4 tasks can\'t be completed, so nothing changed. OmniFocusOccurrenceMoved: "Moved" is now deferred to 2026-10-27 06:00, not 2026-10-26 06:00, so the occurrence you saw was probably already completed; read the task again before completing it. OmniFocusTaskNotFound: No OmniFocus task has the id "gone". OmniFocusNotRepeating: "Plain" does not repeat, so it has no occurrence to skip.'
     )
     expect([fine, moved, plain].map((t) => t.taskStatus)).toEqual([
       Status.Available,
@@ -476,7 +476,7 @@ describe('completeTasks', () => {
 
     const reply = complete(
       { id: task.id.primaryKey, deferDate: '2026-10-27 06:00' },
-      { id: task.id.primaryKey, deferDate: '2026-10-27 06:00' },
+      { id: task.id.primaryKey, deferDate: '2026-10-27 06:00' }
     )
 
     expect(reply._tag).toBe('OmniFocusTasksOverlap')
@@ -490,7 +490,7 @@ describe('completeTasks', () => {
 
     const reply = complete(
       { id: group.id.primaryKey, deferDate: '2026-10-27 06:00' },
-      { id: nested.id.primaryKey },
+      { id: nested.id.primaryKey }
     )
 
     expect(reply).toEqual({
@@ -505,11 +505,11 @@ describe('completeTasks', () => {
     const task = existing()
 
     expect(
-      complete({ id: task.id.primaryKey, deferDate: '2026-10-27 06:00' })._tag,
+      complete({ id: task.id.primaryKey, deferDate: '2026-10-27 06:00' })._tag
     ).toBe('OmniFocusOccurrenceMoved')
     expect(
       complete({ id: task.id.primaryKey, deferDate: null }).results[0].completed
-        .status,
+        .status
     ).toBe('Completed')
   })
 
@@ -549,7 +549,7 @@ describe('completeTasks', () => {
 })
 
 describe('dropTasks', () => {
-  const drop = (...ids: ReadonlyArray<string>) => evaluate(dropTasks, { ids })
+  const drop = (...ids: readonly string[]) => evaluate(dropTasks, { ids })
 
   test('drops plain and repeating tasks, keeping the repeat, and answers in the order given', () => {
     const plain = existing({ name: 'Plain' })
@@ -637,7 +637,7 @@ describe('dropTasks', () => {
 describe('findTasks', () => {
   const find = (args: FindTasksParams, limit = 100) =>
     evaluate(findTasks, { ...args, limit })
-  const names = (reply: { tasks: ReadonlyArray<{ name: string }> }) =>
+  const names = (reply: { tasks: readonly { name: string }[] }) =>
     reply.tasks.map((t) => t.name)
 
   test('with nothing to match, every remaining task; closed ones only with includeClosed', () => {
@@ -713,8 +713,8 @@ describe('findTasks', () => {
     expect(names(find({ project: 'Taxes' }))).toEqual(['File taxes'])
     expect(
       names(
-        find({ project: 'Home/Shopping', text: 'tea', includeClosed: true }),
-      ),
+        find({ project: 'Home/Shopping', text: 'tea', includeClosed: true })
+      )
     ).toEqual(['Home tea'])
   })
 
@@ -738,11 +738,13 @@ describe('findTasks', () => {
         expect(found.tasks).toHaveLength(Math.min(count, 100))
         expect(found.omitted).toBe(Math.max(0, count - 100))
       }
-    },
+    }
   )
 
   test('lists at most the limit and counts the rest', () => {
-    for (const name of ['a', 'b', 'c']) existing({ name })
+    for (const name of ['a', 'b', 'c']) {
+      existing({ name })
+    }
 
     expect(find({}, 2)).toMatchObject({
       tasks: [{ name: 'a' }, { name: 'b' }],
@@ -776,7 +778,7 @@ describe('scheduleSnapshot', () => {
   const inside = (
     parent: ReturnType<typeof existing>,
     name: string,
-    fields: Fields = {},
+    fields: Fields = {}
   ) =>
     existing({
       name,
@@ -889,7 +891,9 @@ describe('scheduleSnapshot', () => {
       deferDate: local(2099, 3, 1, 6, 0),
     })
     const home = tags.filter((t) => t.id.primaryKey === 'home')
-    for (const t of home) t.status = TagStatus.Dropped
+    for (const t of home) {
+      t.status = TagStatus.Dropped
+    }
     existing({
       name: 'Paint',
       tags: home,
@@ -988,7 +992,9 @@ describe('scheduleSnapshot', () => {
   test('lists every remaining action with no cap, and an empty database is an empty snapshot', () => {
     expect(snap()).toEqual({ tasks: [], tracked: [] })
 
-    for (let i = 0; i < 150; i++) existing({ name: `Task ${i}` })
+    for (let i = 0; i < 150; i++) {
+      existing({ name: `Task ${i}` })
+    }
 
     expect(snap().tasks).toHaveLength(150)
   })
@@ -999,7 +1005,7 @@ describe('scheduleSnapshot', () => {
     Object.assign(errands, { sequential: undefined })
 
     expect(() => evaluate(scheduleSnapshot, {})).toThrow(
-      'OmniFocus gave no sequential flag for "Errands"',
+      'OmniFocus gave no sequential flag for "Errands"'
     )
   })
 
@@ -1009,7 +1015,7 @@ describe('scheduleSnapshot', () => {
     Object.defineProperty(house, 'children', { value: [] })
 
     expect(() => evaluate(scheduleSnapshot, {})).toThrow(
-      'OmniFocus does not list "Sweep"',
+      'OmniFocus does not list "Sweep"'
     )
   })
 })

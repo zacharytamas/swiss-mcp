@@ -4,12 +4,12 @@ const pr = Bun.argv[2] ?? '1'
 const repo = (
   await Bun.$`gh repo view --json nameWithOwner -q .nameWithOwner`.text()
 ).trim()
-const comments: Array<{
+const comments: {
   path: string
   body: string
   in_reply_to_id?: number
   created_at: string
-}> = await Bun.$`gh api repos/${repo}/pulls/${pr}/comments --paginate`.json()
+}[] = await Bun.$`gh api repos/${repo}/pulls/${pr}/comments --paginate`.json()
 
 const findings = comments
   .filter((c) => c.in_reply_to_id === undefined)
@@ -22,7 +22,7 @@ const findings = comments
   }))
 
 // Each finding is about one of the ways the tool's input gets turned into something Due runs.
-const boundaries: ReadonlyArray<[string, RegExp]> = [
+const boundaries: readonly [string, RegExp][] = [
   ['date/time conversion', /date|time|timestamp|second|calendar|minute/i],
   [
     'finding reminders by title',
@@ -34,11 +34,13 @@ const boundaries: ReadonlyArray<[string, RegExp]> = [
 const boundaryOf = (title: string) =>
   boundaries.find(([, re]) => re.test(title))?.[0] ?? 'other'
 
-for (const f of findings)
+for (const f of findings) {
   console.log(
-    `${f.when}  ${boundaryOf(f.title).padEnd(28)} ${f.path.padEnd(32)} ${f.title}`,
+    `${f.when}  ${boundaryOf(f.title).padEnd(28)} ${f.path.padEnd(32)} ${f.title}`
   )
+}
 console.log()
 const counts = Object.groupBy(findings, (f) => boundaryOf(f.title))
-for (const [boundary, list] of Object.entries(counts))
+for (const [boundary, list] of Object.entries(counts)) {
   console.log(`${String(list?.length).padStart(2)}  ${boundary}`)
+}

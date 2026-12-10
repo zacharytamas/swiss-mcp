@@ -12,20 +12,20 @@ type Rule =
       readonly _tag: 'Availability'
       readonly availability: 'available' | 'remaining'
     }
-  | { readonly _tag: 'HasAnyOfTags'; readonly tagIds: ReadonlyArray<string> }
-  | { readonly _tag: 'HasAllOfTags'; readonly tagIds: ReadonlyArray<string> }
+  | { readonly _tag: 'HasAnyOfTags'; readonly tagIds: readonly string[] }
+  | { readonly _tag: 'HasAllOfTags'; readonly tagIds: readonly string[] }
   | { readonly _tag: 'IsLeaf'; readonly leaf: boolean }
   | { readonly _tag: 'HasDeferDate'; readonly hasDeferDate: boolean }
   | {
       readonly _tag: 'Aggregate'
       readonly aggregation: Aggregation
-      readonly rules: ReadonlyArray<Rule>
+      readonly rules: readonly Rule[]
     }
 
 // What the rules look at. `status` is OmniFocus's taskStatus name.
 export interface RuleTask {
   readonly status: string
-  readonly tagIds: ReadonlyArray<string>
+  readonly tagIds: readonly string[]
   readonly leaf: boolean
   readonly effectiveDeferDate: string | null
 }
@@ -65,7 +65,9 @@ const unsupported = (raw: unknown): string => {
 // A disabled rule is undefined: OmniFocus ignores it, whatever it holds.
 const parseRule = (raw: unknown): Result.Result<Rule | undefined, string> => {
   const decoded = decodeRule(raw)
-  if (Result.isFailure(decoded)) return Result.fail(unsupported(raw))
+  if (Result.isFailure(decoded)) {
+    return Result.fail(unsupported(raw))
+  }
   const r = decoded.success
   if ('actionAvailability' in r) {
     return Result.succeed({
@@ -105,13 +107,17 @@ const parseRule = (raw: unknown): Result.Result<Rule | undefined, string> => {
 }
 
 const parseRules = (
-  raws: ReadonlyArray<unknown>,
-): Result.Result<ReadonlyArray<Rule>, string> => {
-  const rules: Array<Rule> = []
+  raws: readonly unknown[]
+): Result.Result<readonly Rule[], string> => {
+  const rules: Rule[] = []
   for (const raw of raws) {
     const rule = parseRule(raw)
-    if (Result.isFailure(rule)) return Result.fail(rule.failure)
-    if (rule.success !== undefined) rules.push(rule.success)
+    if (Result.isFailure(rule)) {
+      return Result.fail(rule.failure)
+    }
+    if (rule.success !== undefined) {
+      rules.push(rule.success)
+    }
   }
   return Result.succeed(rules)
 }
@@ -127,29 +133,31 @@ interface Compiled {
 
 // A tag rule matches a task tagged with that tag or any tag nested under it. Tag ids that no longer exist are dropped,
 // and a tag rule left with none is ignored (undefined), as OmniFocus does.
-const compiler = (tags: ReadonlyArray<RuleTag>) => {
+const compiler = (tags: readonly RuleTag[]) => {
   const exists = new Set(tags.map((t) => t.id))
 
   const aggregate = (
     aggregation: Aggregation,
-    parts: ReadonlyArray<Compiled>,
+    parts: readonly Compiled[]
   ): Result.Result<Compiled, string> => {
     switch (aggregation) {
       // Measured: an all with no rules left matches every task.
-      case 'all':
+      case 'all': {
         return Result.succeed({
           test: (task, tagged) => parts.every((p) => p.test(task, tagged)),
           remaining: parts.some((p) => p.remaining),
         })
-      case 'any':
+      }
+      case 'any': {
         return parts.length === 0
           ? Result.fail(
-              'it has an any group with no rules left to apply, and what OmniFocus shows for that has not been measured',
+              'it has an any group with no rules left to apply, and what OmniFocus shows for that has not been measured'
             )
           : Result.succeed({
               test: (task, tagged) => parts.some((p) => p.test(task, tagged)),
               remaining: parts.every((p) => p.remaining),
             })
+      }
       case 'none': {
         // Measured: a none with no rules left matches no task.
         const test: Test =
@@ -163,7 +171,7 @@ const compiler = (tags: ReadonlyArray<RuleTag>) => {
 
   const compile = (rule: Rule): Result.Result<Compiled | undefined, string> => {
     switch (rule._tag) {
-      case 'Availability':
+      case 'Availability': {
         return Result.succeed({
           test:
             rule.availability === 'available'
@@ -172,10 +180,13 @@ const compiler = (tags: ReadonlyArray<RuleTag>) => {
                   task.status !== 'Completed' && task.status !== 'Dropped',
           remaining: true,
         })
+      }
       case 'HasAnyOfTags':
       case 'HasAllOfTags': {
         const ids = rule.tagIds.filter((id) => exists.has(id))
-        if (ids.length === 0) return Result.succeed(undefined)
+        if (ids.length === 0) {
+          return Result.succeed(undefined)
+        }
         return Result.succeed({
           test:
             rule._tag === 'HasAnyOfTags'
@@ -184,23 +195,29 @@ const compiler = (tags: ReadonlyArray<RuleTag>) => {
           remaining: false,
         })
       }
-      case 'IsLeaf':
+      case 'IsLeaf': {
         return Result.succeed({
           test: (task) => task.leaf === rule.leaf,
           remaining: false,
         })
-      case 'HasDeferDate':
+      }
+      case 'HasDeferDate': {
         return Result.succeed({
           test: (task) =>
             (task.effectiveDeferDate !== null) === rule.hasDeferDate,
           remaining: false,
         })
+      }
       case 'Aggregate': {
-        const parts: Array<Compiled> = []
+        const parts: Compiled[] = []
         for (const r of rule.rules) {
           const part = compile(r)
-          if (Result.isFailure(part)) return Result.fail(part.failure)
-          if (part.success !== undefined) parts.push(part.success)
+          if (Result.isFailure(part)) {
+            return Result.fail(part.failure)
+          }
+          if (part.success !== undefined) {
+            parts.push(part.success)
+          }
         }
         return aggregate(rule.aggregation, parts)
       }
@@ -215,12 +232,12 @@ const compiler = (tags: ReadonlyArray<RuleTag>) => {
 export const perspectiveFilter = (
   rules: unknown,
   aggregation: unknown,
-  tags: ReadonlyArray<RuleTag>,
+  tags: readonly RuleTag[]
 ): Result.Result<(task: RuleTask) => boolean, string> => {
   const top = Schema.decodeUnknownResult(TopLevelAggregation)(aggregation)
   if (Result.isFailure(top)) {
     return Result.fail(
-      `top-level aggregation ${JSON.stringify(aggregation)} is not supported`,
+      `top-level aggregation ${JSON.stringify(aggregation)} is not supported`
     )
   }
   const raws = Schema.decodeUnknownResult(RawRules)(rules)
@@ -232,30 +249,36 @@ export const perspectiveFilter = (
       _tag: 'Aggregate',
       aggregation: top.success ?? 'all',
       rules: parsed,
-    }),
+    })
   )
-  if (Result.isFailure(compiled)) return Result.fail(compiled.failure)
+  if (Result.isFailure(compiled)) {
+    return Result.fail(compiled.failure)
+  }
   const filter = compiled.success
   if (filter === undefined || !filter.remaining) {
     return Result.fail(
-      'no enabled availability rule limits it to remaining actions, so OmniFocus would also show completed or dropped ones',
+      'no enabled availability rule limits it to remaining actions, so OmniFocus would also show completed or dropped ones'
     )
   }
 
   const parents = new Map(tags.map((t) => [t.id, t.parentId]))
-  const lineages = new Map<string, ReadonlyArray<string>>()
+  const lineages = new Map<string, readonly string[]>()
   const lineage = (id: string) => {
     const known = lineages.get(id)
-    if (known) return known
-    const ids: Array<string> = []
+    if (known) {
+      return known
+    }
+    const ids: string[] = []
     for (let at: string | null | undefined = id; at; at = parents.get(at)) {
-      if (ids.includes(at)) break
+      if (ids.includes(at)) {
+        break
+      }
       ids.push(at)
     }
     lineages.set(id, ids)
     return ids
   }
   return Result.succeed((task) =>
-    filter.test(task, new Set(task.tagIds.flatMap(lineage))),
+    filter.test(task, new Set(task.tagIds.flatMap(lineage)))
   )
 }

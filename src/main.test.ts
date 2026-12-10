@@ -10,7 +10,7 @@ test('a startup failure is reported on stderr and leaves stdout free of non-JSON
     `import { Effect, Layer } from 'effect'
 import { launch } from './main.ts'
 launch(Layer.effectDiscard(Effect.fail(new Error('boom at startup'))))
-`,
+`
   )
   try {
     const proc = Bun.spawn(['bun', entry], {

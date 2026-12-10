@@ -30,7 +30,7 @@ describe('createTag', () => {
       created: true,
     })
     expect(
-      evaluate(createTag, { name: 'School run', parent: 'Slot' }),
+      evaluate(createTag, { name: 'School run', parent: 'Slot' })
     ).toMatchObject({ tag: { path: 'Slot/School run' }, created: true })
   })
 
@@ -54,10 +54,10 @@ describe('createTag', () => {
     const before = tags.length
 
     expect(evaluate(createTag, { name: 'x', parent: 'Nope' })._tag).toBe(
-      'OmniFocusTagNotFound',
+      'OmniFocusTagNotFound'
     )
     expect(evaluate(createTag, { name: 'x', parent: 'Evening' })._tag).toBe(
-      'OmniFocusTagAmbiguous',
+      'OmniFocusTagAmbiguous'
     )
     expect(tags.length).toBe(before)
   })
@@ -85,7 +85,7 @@ describe('createProject', () => {
     const before = projects.length
 
     expect(
-      evaluate(createProject, { name: 'Housekeeping', folder: 'Domestic' }),
+      evaluate(createProject, { name: 'Housekeeping', folder: 'Domestic' })
     ).toEqual({
       project: {
         id: 'housekeeping',
@@ -134,8 +134,8 @@ describe('read scripts', () => {
           t.status,
           t.tagIds,
           t.leaf,
-        ],
-      ),
+        ]
+      )
     ).toEqual([
       ['Available', ['morning'], true],
       ['Next', [], false],
@@ -154,14 +154,14 @@ describe('read scripts', () => {
       containingProject: project(
         'garden',
         'Garden',
-        folder('outside', 'Outside', folder('domestic', 'Domestic')),
+        folder('outside', 'Outside', folder('domestic', 'Domestic'))
       ),
     })
     existing({ containingProject: housekeeping })
     existing()
 
     expect(
-      evaluate(snapshot, {}).tasks.map((t: { project: unknown }) => t.project),
+      evaluate(snapshot, {}).tasks.map((t: { project: unknown }) => t.project)
     ).toEqual(['Domestic/Outside/Garden', 'Domestic/Housekeeping', null])
   })
 
@@ -180,7 +180,7 @@ describe('read scripts', () => {
       projects.length,
       housekeeping,
       project('taxes', 'Taxes', null, ProjectStatus.Done),
-      project('bikes', 'Bikes', null, ProjectStatus.OnHold),
+      project('bikes', 'Bikes', null, ProjectStatus.OnHold)
     )
 
     expect(evaluate(listProjects, {}).projects).toEqual([

@@ -15,7 +15,7 @@ import { SlackApi, SlackToolkit, SlackToolkitLive } from './slack.ts'
 import { YnabToolkit, YnabToolkitLive } from './ynab.ts'
 
 export const ServerLive = McpServer.toolkit(
-  Toolkit.merge(DueToolkit, OmniFocusToolkit, SlackToolkit, YnabToolkit),
+  Toolkit.merge(DueToolkit, OmniFocusToolkit, SlackToolkit, YnabToolkit)
 ).pipe(
   Layer.provide(DueToolkitLive),
   Layer.provide(OmniFocusToolkitLive),
@@ -30,20 +30,23 @@ export const ServerLive = McpServer.toolkit(
       name: pkg.name,
       version: pkg.version,
       protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18],
-    }),
+    })
   ),
-  Layer.provide(BunServices.layer),
+  Layer.provide(BunServices.layer)
 )
 
 // stdout carries JSON-RPC, so every log line goes to stderr. runMain's own failure report runs outside this
 // program's context and would log to stdout, so the failure is logged here and runMain's report is turned off.
-export const launch = <E>(server: Layer.Layer<never, E>) =>
+export const launch = <E>(server: Layer.Layer<never, E>) => {
   BunRuntime.runMain(
     Layer.launch(server).pipe(
       Effect.tapCause((cause) => Effect.logError(cause)),
-      Effect.provideService(Logger.LogToStderr, true),
+      Effect.provideService(Logger.LogToStderr, true)
     ),
-    { disableErrorReporting: true },
+    { disableErrorReporting: true }
   )
+}
 
-if (import.meta.main) launch(ServerLive)
+if (import.meta.main) {
+  launch(ServerLive)
+}

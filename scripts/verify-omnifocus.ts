@@ -24,11 +24,11 @@ const call = async (tool: string, args: object) => {
   const started = performance.now()
   const proc = Bun.spawn(
     ['bun', 'scripts/mcp-call.ts', tool, JSON.stringify(args)],
-    { stdout: 'pipe', stderr: 'inherit' },
+    { stdout: 'pipe', stderr: 'inherit' }
   )
   const reply = JSON.parse(await new Response(proc.stdout).text())
   const ms = Math.round(performance.now() - started)
-  const result = reply.result
+  const { result } = reply
   if (!result || result.isError) {
     const text = result?.content?.[0]?.text
     return {
@@ -48,7 +48,9 @@ const call = async (tool: string, args: object) => {
 
 let failures = 0
 const report = (label: string, why: string | undefined, detail?: unknown) => {
-  if (why) failures++
+  if (why) {
+    failures++
+  }
   console.log(`${why ? 'FAIL' : 'PASS'} ${label}${why ? `: ${why}` : ''}`)
   if (detail !== undefined) {
     console.log(`  ${JSON.stringify(detail).slice(0, 400)}`)
@@ -58,7 +60,7 @@ const report = (label: string, why: string | undefined, detail?: unknown) => {
 const check = async (
   tool: string,
   args: object,
-  expect: (content: Item) => string | undefined,
+  expect: (content: Item) => string | undefined
 ) => {
   const { ms, content, problem } = await call(tool, args)
   const why = problem ?? (content ? expect(content) : 'no result')
@@ -69,7 +71,7 @@ const step = async (...args: Parameters<typeof check>) => {
   const content = await check(...args)
   if (!content) {
     throw new Error(
-      `${args[0]} failed, so the write steps after it were skipped`,
+      `${args[0]} failed, so the write steps after it were skipped`
     )
   }
   return content
@@ -79,71 +81,76 @@ const step = async (...args: Parameters<typeof check>) => {
 const omnijs = async (
   source: string,
   jxa = "function run(argv) { return Application('OmniFocus').evaluateJavascript(argv[0]) }",
-  ...args: Array<string>
+  ...args: string[]
 ) => {
   const proc = Bun.spawn(
     ['/usr/bin/osascript', '-l', 'JavaScript', '-e', jxa, source, ...args],
-    { stdout: 'pipe', stderr: 'pipe' },
+    { stdout: 'pipe', stderr: 'pipe' }
   )
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
   ])
-  if (stderr.trim()) console.log(`  osascript: ${stderr.trim()}`)
-  if (code !== 0) throw new Error(`osascript exited ${code}`)
+  if (stderr.trim()) {
+    console.log(`  osascript: ${stderr.trim()}`)
+  }
+  if (code !== 0) {
+    throw new Error(`osascript exited ${code}`)
+  }
   return JSON.parse(stdout) as unknown
 }
 
 const listed = await check('omnifocus_list_perspectives', {}, (c) =>
   Array.isArray(c.perspectives) &&
   c.perspectives.every(
-    (p: Item) => typeof p.name === 'string' && typeof p.supported === 'boolean',
+    (p: Item) => typeof p.name === 'string' && typeof p.supported === 'boolean'
   )
     ? undefined
-    : 'perspectives missing name or supported',
+    : 'perspectives missing name or supported'
 )
-const supported: Array<Item> = (listed?.perspectives ?? []).filter(
-  (p: Item) => p.supported,
+const supported: Item[] = (listed?.perspectives ?? []).filter(
+  (p: Item) => p.supported
 )
 for (const p of listed?.perspectives ?? []) {
-  if (!p.supported)
+  if (!p.supported) {
     console.log(`  unsupported: ${p.name}: ${p.unsupportedReason}`)
+  }
 }
 
 await check('omnifocus_list_tags', {}, (c) =>
   Array.isArray(c.tags) && c.tags.every((t: Item) => typeof t.path === 'string')
     ? undefined
-    : 'tags missing path',
+    : 'tags missing path'
 )
 
 await check('omnifocus_list_projects', {}, (c) =>
   Array.isArray(c.projects) &&
   c.projects.every((p: Item) => typeof p.path === 'string')
     ? undefined
-    : 'projects missing path',
+    : 'projects missing path'
 )
 
 const remaining = await check('omnifocus_find_tasks', {}, (c) =>
-  !Array.isArray(c.tasks)
-    ? 'no task list'
-    : c.tasks.some((t: Item) => ['Completed', 'Dropped'].includes(t.status))
+  Array.isArray(c.tasks)
+    ? c.tasks.some((t: Item) => ['Completed', 'Dropped'].includes(t.status))
       ? 'found a closed task without includeClosed'
-      : undefined,
+      : undefined
+    : 'no task list'
 )
 console.log(
-  `  ${remaining?.tasks.length} remaining, ${remaining?.omitted} omitted`,
+  `  ${remaining?.tasks.length} remaining, ${remaining?.omitted} omitted`
 )
 await check('omnifocus_find_tasks', { includeClosed: true }, (c) =>
-  !Array.isArray(c.tasks)
-    ? 'no task list'
-    : c.tasks.length + c.omitted <
-        (remaining?.tasks.length ?? 0) + (remaining?.omitted ?? 0)
+  Array.isArray(c.tasks)
+    ? c.tasks.length + c.omitted <
+      (remaining?.tasks.length ?? 0) + (remaining?.omitted ?? 0)
       ? 'includeClosed found fewer than the remaining tasks'
-      : undefined,
+      : undefined
+    : 'no task list'
 )
 const sample: Item | undefined = remaining?.tasks.find(
-  (t: Item) => t.name.length > 3,
+  (t: Item) => t.name.length > 3
 )
 if (sample) {
   // Uppercasing changes some names (ß becomes SS), so the throwaway task checks case instead
@@ -151,20 +158,20 @@ if (sample) {
   await check('omnifocus_find_tasks', { text: part }, (c) =>
     c.tasks?.some((t: Item) => t.id === sample.id)
       ? undefined
-      : `"${part}" did not find "${sample.name}"`,
+      : `"${part}" did not find "${sample.name}"`
   )
 }
 
-const shown = new Map<string, ReadonlyArray<Item>>()
+const shown = new Map<string, readonly Item[]>()
 for (const p of supported) {
   const content = await check(
     'omnifocus_perspective_tasks',
     { perspective: p.name },
-    (c) => (Array.isArray(c.tasks) ? undefined : 'no task list'),
+    (c) => (Array.isArray(c.tasks) ? undefined : 'no task list')
   )
   shown.set(p.id, content?.tasks ?? [])
   console.log(
-    `  ${p.name}: ${(content?.tasks ?? []).map((t: Item) => `${t.name} [${t.status}]`).join('; ')}`,
+    `  ${p.name}: ${(content?.tasks ?? []).map((t: Item) => `${t.name} [${t.status}]`).join('; ')}`
   )
 }
 
@@ -186,21 +193,21 @@ if (write) {
       ({ project: made, created }) =>
         created !== true || made?.path !== project || made.status !== 'Active'
           ? `made ${JSON.stringify(made)}, created ${created}`
-          : undefined,
+          : undefined
     )
     await step('omnifocus_create_project', { name: project }, ({ created }) =>
-      created === false ? undefined : 'a retry made a second project',
+      created === false ? undefined : 'a retry made a second project'
     )
     await omnijs(
       `(dropped => {
   new Project(dropped).status = Project.Status.Dropped
   return JSON.stringify(null)
-})(${JSON.stringify(dropped)})`,
+})(${JSON.stringify(dropped)})`
     )
     await step('omnifocus_create_tag', { name: tagName }, ({ tag, created }) =>
       created !== true || tag?.path !== tagName
         ? `made ${JSON.stringify(tag)}, created ${created}`
-        : undefined,
+        : undefined
     )
     await step(
       'omnifocus_create_tag',
@@ -208,13 +215,13 @@ if (write) {
       ({ tag, created }) =>
         created !== true || tag?.path !== `${tagName}/child`
           ? `made ${JSON.stringify(tag)}, created ${created}`
-          : undefined,
+          : undefined
     )
     await step(
       'omnifocus_create_tag',
       { name: 'child', parent: tagName },
       ({ created }) =>
-        created === false ? undefined : 'a retry made a second tag',
+        created === false ? undefined : 'a retry made a second tag'
     )
     const { projects } = await step(
       'omnifocus_list_projects',
@@ -225,7 +232,7 @@ if (write) {
         return status(project) !== 'Active' || status(dropped) !== 'Dropped'
           ? `the throwaway projects are listed as ${status(project)} and ${status(dropped)}`
           : undefined
-      },
+      }
     )
 
     const projectId = projects.find((p: Item) => p.path === project).id
@@ -244,18 +251,18 @@ if (write) {
         },
       },
       ({ task }) =>
-        task?.name !== name
-          ? 'created with another name'
-          : task.project !== project
-            ? `created in ${task.project}, not the throwaway project`
-            : !String(task.deferDate).startsWith(`${today} `)
+        task?.name === name
+          ? task.project === project
+            ? !String(task.deferDate).startsWith(`${today} `)
               ? `deferDate ${task.deferDate} is not on ${today} at the default start time`
               : task.repeat?.rule !== 'FREQ=DAILY' ||
                   task.repeat?.anchor !== 'deferDate'
                 ? `repeat is ${JSON.stringify(task.repeat)}`
-                : undefined,
+                : undefined
+            : `created in ${task.project}, not the throwaway project`
+          : 'created with another name'
     )
-    const id = created.task.id
+    const { id } = created.task
     const seen = created.task.deferDate
 
     await step(
@@ -265,26 +272,26 @@ if (write) {
         tasks?.some((t: Item) => t.id === id) &&
         tasks.every((t: Item) => t.project === project)
           ? undefined
-          : `found ${JSON.stringify(tasks)}, not the throwaway task in its project`,
+          : `found ${JSON.stringify(tasks)}, not the throwaway task in its project`
     )
 
     await step(
       'omnifocus_update_task',
       { id, note: 'updated by verify-omnifocus', repeat: { catchUp: true } },
       ({ task }) =>
-        task?.note !== 'updated by verify-omnifocus'
-          ? 'note not updated'
-          : JSON.stringify(task.repeat) !==
-              JSON.stringify({
-                rule: 'FREQ=DAILY',
-                schedule: 'regularly',
-                anchor: 'deferDate',
-                catchUp: true,
-              })
-            ? `repeat is ${JSON.stringify(task.repeat)}, not the old rule with catchUp`
-            : task.deferDate !== seen
+        task?.note === 'updated by verify-omnifocus'
+          ? JSON.stringify(task.repeat) ===
+            JSON.stringify({
+              rule: 'FREQ=DAILY',
+              schedule: 'regularly',
+              anchor: 'deferDate',
+              catchUp: true,
+            })
+            ? task.deferDate !== seen
               ? 'deferDate changed'
-              : undefined,
+              : undefined
+            : `repeat is ${JSON.stringify(task.repeat)}, not the old rule with catchUp`
+          : 'note not updated'
     )
 
     const unseen = await call('omnifocus_complete_tasks', { tasks: [{ id }] })
@@ -295,12 +302,13 @@ if (write) {
     report(
       `omnifocus_complete_tasks on a repeating task without its deferDate (${unseen.ms} ms)`,
       unseenWhy,
-      unseen.error,
+      unseen.error
     )
-    if (unseenWhy)
+    if (unseenWhy) {
       throw new Error(
-        'the complete without a deferDate was not refused, so the write steps after it were skipped',
+        'the complete without a deferDate was not refused, so the write steps after it were skipped'
       )
+    }
 
     const completed = await step(
       'omnifocus_complete_tasks',
@@ -309,9 +317,8 @@ if (write) {
         returnList: { type: 'project', selector: projectId },
       },
       ({ results: [result], list }) =>
-        result?.completed?.status !== 'Completed'
-          ? `completed is ${JSON.stringify(result?.completed)}`
-          : result.completed.id === id
+        result?.completed?.status === 'Completed'
+          ? result.completed.id === id
             ? 'completed the repeating task itself, not an occurrence'
             : result.next?.id !== id || !later(result.next.deferDate, seen)
               ? `next is ${JSON.stringify(result.next)}`
@@ -320,11 +327,12 @@ if (write) {
                   list.source.selector !== projectId ||
                   !list.tasks?.some(
                     (t: Item) =>
-                      t.id === id && t.deferDate === result.next.deferDate,
+                      t.id === id && t.deferDate === result.next.deferDate
                   ) ||
                   list.tasks.some((t: Item) => t.id === result.completed.id)
                 ? `returned project list is ${JSON.stringify(list)}`
-                : undefined,
+                : undefined
+          : `completed is ${JSON.stringify(result?.completed)}`
     )
     const nextSeen = completed.results[0].next.deferDate
 
@@ -338,12 +346,13 @@ if (write) {
     report(
       `omnifocus_complete_tasks again with the stale deferDate (${stale.ms} ms)`,
       staleWhy,
-      stale.error,
+      stale.error
     )
-    if (staleWhy)
+    if (staleWhy) {
       throw new Error(
-        'the stale complete was not refused, so the write steps after it were skipped',
+        'the stale complete was not refused, so the write steps after it were skipped'
       )
+    }
 
     await step(
       'omnifocus_complete_tasks',
@@ -359,13 +368,13 @@ if (write) {
               list.source.selector !== tagName ||
               !list.tasks?.some(
                 (t: Item) =>
-                  t.id === id && t.deferDate === result.next.deferDate,
+                  t.id === id && t.deferDate === result.next.deferDate
               ) ||
               list.tasks.some((t: Item) =>
-                ['Completed', 'Dropped'].includes(t.status),
+                ['Completed', 'Dropped'].includes(t.status)
               )
             ? `returned tag list is ${JSON.stringify(list)}`
-            : undefined,
+            : undefined
     )
 
     await step(
@@ -374,30 +383,30 @@ if (write) {
       ({ task }) =>
         task?.repeat !== null || task?.deferDate !== null
           ? `repeat ${JSON.stringify(task?.repeat)}, deferDate ${task?.deferDate} after clearing both`
-          : task.note !== 'updated by verify-omnifocus'
-            ? 'clearing changed the note'
-            : undefined,
+          : task.note === 'updated by verify-omnifocus'
+            ? undefined
+            : 'clearing changed the note'
     )
 
     await step(
       'omnifocus_update_task',
       { id, clear: ['project'] },
       ({ task }) =>
-        task?.project !== null
-          ? `project is ${task?.project} after clearing it`
-          : undefined,
+        task?.project === null
+          ? undefined
+          : `project is ${task?.project} after clearing it`
     )
     await step(
       'omnifocus_update_task',
       { id, project: projectId },
       ({ task }) =>
-        task?.project !== project
-          ? `project is ${task?.project}, not the throwaway project`
-          : undefined,
+        task?.project === project
+          ? undefined
+          : `project is ${task?.project}, not the throwaway project`
     )
 
     const childId = await omnijs(
-      `((id, name) => JSON.stringify(new Task(name, Task.byIdentifier(id).ending).id.primaryKey))(${JSON.stringify(id)}, ${JSON.stringify(name)})`,
+      `((id, name) => JSON.stringify(new Task(name, Task.byIdentifier(id).ending).id.primaryKey))(${JSON.stringify(id)}, ${JSON.stringify(name)})`
     )
     const overlap = await call('omnifocus_complete_tasks', {
       tasks: [{ id }, { id: childId }],
@@ -409,17 +418,18 @@ if (write) {
     report(
       `omnifocus_complete_tasks on a group and a task inside it (${overlap.ms} ms)`,
       overlapWhy,
-      overlap.error,
+      overlap.error
     )
-    if (overlapWhy)
+    if (overlapWhy) {
       throw new Error(
-        'the overlapping complete was not refused, so the write steps after it were skipped',
+        'the overlapping complete was not refused, so the write steps after it were skipped'
       )
+    }
 
     const plain = await step(
       'omnifocus_create_task',
       { name, project },
-      ({ task }) => (task?.repeat === null ? undefined : 'created repeating'),
+      ({ task }) => (task?.repeat === null ? undefined : 'created repeating')
     )
     await step(
       'omnifocus_complete_tasks',
@@ -430,7 +440,7 @@ if (write) {
         results[1].id !== plain.task.id ||
         results.some((r: Item) => r.completed?.status !== 'Completed')
           ? `results are ${JSON.stringify(results)}, not both tasks completed in order`
-          : undefined,
+          : undefined
     )
 
     await step(
@@ -445,7 +455,7 @@ if (write) {
         list.tasks?.length === 0 &&
         list.omitted === 0
           ? undefined
-          : `repeat completion or empty tag list is wrong: ${JSON.stringify({ results, list })}`,
+          : `repeat completion or empty tag list is wrong: ${JSON.stringify({ results, list })}`
     )
 
     if (supported[0]) {
@@ -465,19 +475,19 @@ if (write) {
           list.tasks.length <= 100 &&
           list.omitted >= 0 &&
           !list.tasks.some((t: Item) =>
-            ['Completed', 'Dropped'].includes(t.status),
+            ['Completed', 'Dropped'].includes(t.status)
           )
             ? undefined
-            : `returned perspective is wrong: ${JSON.stringify(list)}`,
+            : `returned perspective is wrong: ${JSON.stringify(list)}`
       )
     } else {
       console.log(
-        'SKIP returned perspective: no existing supported custom perspective',
+        'SKIP returned perspective: no existing supported custom perspective'
       )
     }
 
     const [firstId, secondId] = Schema.decodeUnknownSync(
-      Schema.Tuple([Schema.String, Schema.String]),
+      Schema.Tuple([Schema.String, Schema.String])
     )(
       await omnijs(
         `((projectId, name) => {
@@ -486,13 +496,13 @@ if (write) {
   const first = new Task(name, p.ending)
   const second = new Task(name, p.ending)
   return JSON.stringify([first.id.primaryKey, second.id.primaryKey])
-})(${JSON.stringify(projectId)}, ${JSON.stringify(name)})`,
-      ),
+})(${JSON.stringify(projectId)}, ${JSON.stringify(name)})`
+      )
     )
     await step('omnifocus_find_tasks', { project: projectId }, ({ tasks }) =>
       tasks?.some((t: Item) => t.id === secondId && t.status === 'Blocked')
         ? undefined
-        : 'second sequential task was not initially blocked',
+        : 'second sequential task was not initially blocked'
     )
     await step(
       'omnifocus_complete_tasks',
@@ -506,10 +516,10 @@ if (write) {
         !list.tasks?.some((t: Item) => t.id === firstId) &&
         list.tasks?.some(
           (t: Item) =>
-            t.id === secondId && ['Available', 'Next'].includes(t.status),
+            t.id === secondId && ['Available', 'Next'].includes(t.status)
         )
           ? undefined
-          : `fresh project list did not show the newly available task: ${JSON.stringify(list)}`,
+          : `fresh project list did not show the newly available task: ${JSON.stringify(list)}`
     )
     const missing = `${name} missing perspective`
     await step(
@@ -527,7 +537,7 @@ if (write) {
         list.error === 'OmniFocusPerspectiveNotFound' &&
         typeof list.message === 'string'
           ? undefined
-          : `completion receipt or nested list failure is wrong: ${JSON.stringify({ results, list })}`,
+          : `completion receipt or nested list failure is wrong: ${JSON.stringify({ results, list })}`
     )
 
     const closed = await call('omnifocus_create_task', {
@@ -539,13 +549,13 @@ if (write) {
       closed.error?.error === 'OmniFocusProjectClosed'
         ? undefined
         : `expected OmniFocusProjectClosed, got ${JSON.stringify(closed.error ?? closed.content)}`,
-      closed.error,
+      closed.error
     )
 
     const toDrop = await step(
       'omnifocus_create_task',
       { name, project },
-      ({ task }) => (task?.repeat === null ? undefined : 'created repeating'),
+      ({ task }) => (task?.repeat === null ? undefined : 'created repeating')
     )
     for (const attempt of ['first', 'again']) {
       await step(
@@ -556,7 +566,7 @@ if (write) {
           tasks[0].id === toDrop.task.id &&
           tasks[0].status === 'Dropped'
             ? undefined
-            : `dropping ${attempt} returned ${JSON.stringify(tasks)}, not the plain task dropped`,
+            : `dropping ${attempt} returned ${JSON.stringify(tasks)}, not the plain task dropped`
       )
     }
 
@@ -571,7 +581,7 @@ if (write) {
       ({ task }) =>
         task?.repeat?.rule === 'FREQ=DAILY'
           ? undefined
-          : 'created not repeating',
+          : 'created not repeating'
     )
     const projectTaskIds = async () =>
       (
@@ -579,12 +589,12 @@ if (write) {
           'omnifocus_find_tasks',
           { project: projectId, includeClosed: true },
           ({ omitted }) =>
-            omitted === 0 ? undefined : `${omitted} tasks omitted`,
+            omitted === 0 ? undefined : `${omitted} tasks omitted`
         )
       ).tasks
         .map((t: Item) => t.id)
         .sort()
-        .join()
+        .join(',')
     const beforeDrop = await projectTaskIds()
     await step(
       'omnifocus_drop_tasks',
@@ -595,14 +605,14 @@ if (write) {
         task.repeat?.rule !== 'FREQ=DAILY' ||
         task.deferDate !== repeating.task.deferDate
           ? `dropped repeating task is ${JSON.stringify(task)}, not dropped with its repeat and deferDate kept`
-          : undefined,
+          : undefined
     )
     const afterDrop = await projectTaskIds()
     report(
       'dropping a repeating task adds no task to the project',
       afterDrop === beforeDrop
         ? undefined
-        : `task ids went from ${beforeDrop} to ${afterDrop}`,
+        : `task ids went from ${beforeDrop} to ${afterDrop}`
     )
 
     const whole = await call('omnifocus_drop_tasks', { ids: [projectId] })
@@ -611,7 +621,7 @@ if (write) {
       whole.error?.error === 'OmniFocusTaskIsProject'
         ? undefined
         : `expected OmniFocusTaskIsProject, got ${JSON.stringify(whole.error ?? whole.content)}`,
-      whole.error,
+      whole.error
     )
     await step('omnifocus_list_projects', {}, ({ projects }) => {
       const status = projects?.find((p: Item) => p.id === projectId)?.status
@@ -619,8 +629,8 @@ if (write) {
         ? undefined
         : `the throwaway project is ${status} after a refused drop`
     })
-  } catch (e) {
-    report('write checks', (e as Error).message)
+  } catch (error) {
+    report('write checks', (error as Error).message)
   } finally {
     const cleanup = await omnijs(
       `((name, projects, tag) => {
@@ -632,15 +642,15 @@ if (write) {
   mine().forEach((p) => deleteObject(p))
   tagged().forEach((t) => deleteObject(t))
   return JSON.stringify({ deleted, left: { tasks: tasks().length, projects: mine().length, tags: tagged().length } })
-})(${JSON.stringify(name)}, ${JSON.stringify([project, dropped])}, ${JSON.stringify(tagName)})`,
-    ).catch((e: Error) => ({ error: e.message }))
-    const left = (cleanup as Item).left
+})(${JSON.stringify(name)}, ${JSON.stringify([project, dropped])}, ${JSON.stringify(tagName)})`
+    ).catch((error: Error) => ({ error: error.message }))
+    const { left } = cleanup as Item
     report(
       'cleanup',
       left?.tasks === 0 && left?.projects === 0 && left?.tags === 0
         ? undefined
         : 'tasks, projects or tags left behind',
-      cleanup,
+      cleanup
     )
   }
 }
@@ -659,7 +669,7 @@ if (schedule) {
   const ids: Record<string, string> = {}
   const same = (a: unknown, b: unknown) =>
     JSON.stringify(a) === JSON.stringify(b)
-  const expectAll = (pairs: ReadonlyArray<[string, boolean]>) => {
+  const expectAll = (pairs: readonly [string, boolean][]) => {
     const failed = pairs.filter(([, ok]) => !ok).map(([label]) => label)
     return failed.length === 0 ? undefined : failed.join('; ')
   }
@@ -714,11 +724,11 @@ if (schedule) {
     ids: Object.fromEntries(Object.entries(all).map(([k, v]) => [k, v.id.primaryKey])),
     single: { sequential: single.sequential, containsSingletonActions: single.containsSingletonActions, setSequential },
   })
-})(${JSON.stringify(name)}, ${JSON.stringify(dates)})`,
+})(${JSON.stringify(name)}, ${JSON.stringify(dates)})`
     )) as Item
     Object.assign(ids, made.ids)
     console.log(
-      `  single-actions project after setting sequential: ${JSON.stringify(made.single)}`,
+      `  single-actions project after setting sequential: ${JSON.stringify(made.single)}`
     )
 
     const tracked = [
@@ -730,7 +740,7 @@ if (schedule) {
       ids.repeat,
       ids.wash,
     ]
-    const plain = await step('omnifocus_schedule_snapshot', {}, () => undefined)
+    const plain = await step('omnifocus_schedule_snapshot', {}, () => {})
     const before = await step(
       'omnifocus_schedule_snapshot',
       { trackedTaskIds: tracked },
@@ -758,7 +768,7 @@ if (schedule) {
             'trackedTaskIds narrowed or reordered tasks',
             same(
               c.tasks.map((t: Item) => t.id),
-              plain.tasks.map((t: Item) => t.id),
+              plain.tasks.map((t: Item) => t.id)
             ),
           ],
           [
@@ -843,11 +853,11 @@ if (schedule) {
             'tracked is not open, completed, dropped, dropped, notFound, open',
             same(
               c.tracked.map((t: Item) => t.status),
-              ['open', 'completed', 'dropped', 'dropped', 'notFound', 'open'],
+              ['open', 'completed', 'dropped', 'dropped', 'notFound', 'open']
             ),
           ],
         ])
-      },
+      }
     )
 
     const advanced = (await omnijs(
@@ -855,7 +865,7 @@ if (schedule) {
   Task.byIdentifier(ids.wash).markComplete()
   const repeat = Task.byIdentifier(ids.repeat)
   return JSON.stringify({ clone: repeat.markComplete().id.primaryKey })
-})(${JSON.stringify(ids)})`,
+})(${JSON.stringify(ids)})`
     )) as Item
     ids.clone = advanced.clone
     const oldDefer = rowsOf(before).get(ids.repeat ?? '')?.effectiveDeferDate
@@ -889,14 +899,14 @@ if (schedule) {
             'tracked is not completed, open, completed',
             same(
               c.tracked.map((t: Item) => t.status),
-              ['completed', 'open', 'completed'],
+              ['completed', 'open', 'completed']
             ),
           ],
         ])
-      },
+      }
     )
-  } catch (e) {
-    report('schedule checks', (e as Error).message)
+  } catch (error) {
+    report('schedule checks', (error as Error).message)
   } finally {
     // OmniFocus can't read a deleted object again in the same call, so a second call checks what is left.
     const mine = `flattenedProjects.filter((p) => p.name.startsWith(${JSON.stringify(`${name} `)}))`
@@ -905,21 +915,21 @@ if (schedule) {
   const deleted = ${mine}.length
   ${mine}.forEach((p) => deleteObject(p))
   return JSON.stringify(deleted)
-})()`,
+})()`
     )
       .then(async (deleted) => ({
         deleted,
         ...((await omnijs(
-          `JSON.stringify({ projects: ${mine}.length, ids: ${JSON.stringify(Object.values(ids))}.filter((id) => Task.byIdentifier(id) !== null) })`,
+          `JSON.stringify({ projects: ${mine}.length, ids: ${JSON.stringify(Object.values(ids))}.filter((id) => Task.byIdentifier(id) !== null) })`
         )) as Item),
       }))
-      .catch((e: Error) => ({ error: e.message }))
+      .catch((error: Error) => ({ error: error.message }))
     report(
       'schedule cleanup',
       (cleanup as Item).projects === 0 && (cleanup as Item).ids?.length === 0
         ? undefined
         : 'projects or tasks left behind',
-      cleanup,
+      cleanup
     )
   }
 }
@@ -963,28 +973,28 @@ if (parity && supported.length > 0) {
     const rendered = (await omnijs(
       source,
       jxa,
-      JSON.stringify(candidates),
-    )) as Record<string, ReadonlyArray<string>>
+      JSON.stringify(candidates)
+    )) as Record<string, readonly string[]>
     for (const p of supported) {
       const ours = shown.get(p.id) ?? []
       const theirs = new Set(rendered[p.id] ?? [])
       const onlyOurs = ours.filter((t) => !theirs.has(t.id))
       const onlyTheirs = [...theirs].filter(
-        (id) => !ours.some((t) => t.id === id),
+        (id) => !ours.some((t) => t.id === id)
       )
       report(
         `parity ${p.name} (ours ${ours.length}, OmniFocus ${theirs.size})`,
         onlyOurs.length + onlyTheirs.length === 0
           ? undefined
-          : `only ours: ${onlyOurs.map((t) => t.name).join('; ') || 'none'}; only OmniFocus: ${onlyTheirs.join(', ') || 'none'}`,
+          : `only ours: ${onlyOurs.map((t) => t.name).join('; ') || 'none'}; only OmniFocus: ${onlyTheirs.join(', ') || 'none'}`
       )
     }
-  } catch (e) {
-    report('parity', (e as Error).message)
+  } catch (error) {
+    report('parity', (error as Error).message)
   }
 }
 
 console.log(
-  failures === 0 ? 'all checks passed' : `${failures} check(s) failed`,
+  failures === 0 ? 'all checks passed' : `${failures} check(s) failed`
 )
 process.exit(failures === 0 ? 0 : 1)

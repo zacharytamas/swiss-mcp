@@ -6,29 +6,31 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 export const parseBundleId = (info: string): Option.Option<string> =>
   Option.fromNullishOr(/bundleID="([^"]+)"/.exec(info)?.[1])
 
-const make = Effect.gen(function* () {
+const make = Effect.gen(function* make() {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
 
   // The read after a run happens in a finalizer, which nothing else would cut short.
   const stdout = Effect.fn('Focus.stdout')(
-    function* (bin: string, args: ReadonlyArray<string>) {
+    function* stdout(bin: string, args: readonly string[]) {
       const handle = yield* spawner.spawn(
-        ChildProcess.make(bin, args, { stdin: 'ignore', stderr: 'ignore' }),
+        ChildProcess.make(bin, args, { stdin: 'ignore', stderr: 'ignore' })
       )
       const [out, code] = yield* Effect.all(
         [Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode],
-        { concurrency: 'unbounded' },
+        { concurrency: 'unbounded' }
       )
       return code === 0 ? Option.some(out) : Option.none<string>()
     },
     Effect.scoped,
-    Effect.timeout('1 second'),
+    Effect.timeout('1 second')
   )
 
   // `lsappinfo info -only bundleid front` prints nothing, so the front app's ASN is looked up first.
-  const frontmost = Effect.gen(function* () {
+  const frontmost = Effect.gen(function* frontmost() {
     const asn = yield* stdout('/usr/bin/lsappinfo', ['front'])
-    if (Option.isNone(asn) || asn.value.trim() === '') return Option.none()
+    if (Option.isNone(asn) || asn.value.trim() === '') {
+      return Option.none()
+    }
     const info = yield* stdout('/usr/bin/lsappinfo', [
       'info',
       '-only',
@@ -59,8 +61,8 @@ export class Focus extends Context.Service<
 // user switched to themselves is left in front.
 export const keepFocus = <A, E, R>(
   focus: Focus['Service'],
-  thieves: ReadonlyArray<string>,
-  effect: Effect.Effect<A, E, R>,
+  thieves: readonly string[],
+  effect: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E, R> =>
   Effect.flatMap(focus.frontmost, (before) =>
     Effect.onExit(effect, () =>
@@ -70,7 +72,7 @@ export const keepFocus = <A, E, R>(
         before.value !== after.value &&
         thieves.includes(after.value)
           ? focus.activate(before.value)
-          : Effect.void,
-      ),
-    ),
+          : Effect.void
+      )
+    )
   )

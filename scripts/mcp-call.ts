@@ -10,8 +10,8 @@ const [tool, rawArgs = '{}'] = Bun.argv.slice(2)
 let args: unknown
 try {
   args = JSON.parse(rawArgs)
-} catch (e) {
-  console.error(`mcp-call: arguments are not JSON: ${(e as Error).message}`)
+} catch (error) {
+  console.error(`mcp-call: arguments are not JSON: ${(error as Error).message}`)
   process.exit(2)
 }
 
@@ -35,8 +35,8 @@ try {
     ? await server.request('tools/call', { name: tool, arguments: args })
     : await server.request('tools/list')
   console.log(JSON.stringify(result, null, 2))
-} catch (e) {
-  console.error(`mcp-call: ${(e as Error).message}`)
+} catch (error) {
+  console.error(`mcp-call: ${(error as Error).message}`)
   code = 1
 } finally {
   stop(code)

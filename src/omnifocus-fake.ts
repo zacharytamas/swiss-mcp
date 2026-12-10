@@ -30,26 +30,26 @@ export const TagStatus = {
   Dropped: enumValue('Tag.Status', 'Dropped'),
 }
 
-interface FakeTag {
-  id: { primaryKey: string }
+class FakeTag {
+  readonly id: { primaryKey: string }
   name: string
   parent: FakeTag | null
-  readonly children: ReadonlyArray<FakeTag>
-  status: object
-}
-const tag = (
-  id: string,
-  name: string,
-  parent: FakeTag | null = null,
-): FakeTag => ({
-  id: { primaryKey: id },
-  name,
-  parent,
+  status: object = TagStatus.Active
+  constructor(
+    name: string,
+    parent: FakeTag | null = null,
+    id = `tag-${nextId++}`
+  ) {
+    this.id = { primaryKey: id }
+    this.name = name
+    this.parent = parent
+  }
   get children() {
     return tags.filter((t) => t.parent === this)
-  },
-  status: TagStatus.Active,
-})
+  }
+}
+const tag = (id: string, name: string, parent: FakeTag | null = null) =>
+  new FakeTag(name, parent, id)
 
 export const ProjectStatus = {
   Active: enumValue('Project.Status', 'Active'),
@@ -66,42 +66,46 @@ interface FakeFolder {
 export const folder = (
   id: string,
   name: string,
-  parent: FakeFolder | null = null,
+  parent: FakeFolder | null = null
 ) => ({
   id: { primaryKey: id },
   name,
   parent,
 })
-interface FakeProject {
-  id: { primaryKey: string }
+class FakeProject {
+  readonly id: { primaryKey: string }
+  readonly ending: string
   name: string
-  note: string
+  note = ''
   status: object
   parentFolder: FakeFolder | null
-  containsSingletonActions: boolean
-  ending: string
+  containsSingletonActions = false
+  constructor(
+    name: string,
+    parentFolder: FakeFolder | null = null,
+    status: object = ProjectStatus.Active,
+    id = `project-${nextId++}`
+  ) {
+    this.id = { primaryKey: id }
+    this.ending = `${id}.ending`
+    this.name = name
+    this.status = status
+    this.parentFolder = parentFolder
+  }
 }
 export const project = (
   id: string,
   name: string,
   parentFolder: FakeFolder | null = null,
-  status: object = ProjectStatus.Active,
-) => ({
-  id: { primaryKey: id },
-  name,
-  note: '',
-  status,
-  parentFolder,
-  containsSingletonActions: false,
-  ending: `${id}.ending`,
-})
+  status: object = ProjectStatus.Active
+) => new FakeProject(name, parentFolder, status, id)
 
-export let tasks: Array<FakeTask> = []
-export let tags: Array<FakeTag> = []
-export let projects: Array<FakeProject> = []
-let folders: Array<FakeFolder> = []
-export let moves: Array<[ReadonlyArray<string>, unknown]> = []
-export let ruleCalls: Array<ReadonlyArray<unknown>> = []
+export let tasks: FakeTask[] = []
+export let tags: FakeTag[] = []
+export let projects: FakeProject[] = []
+let folders: FakeFolder[] = []
+export let moves: [readonly string[], unknown][] = []
+export let ruleCalls: (readonly unknown[])[] = []
 let nextId = 1
 
 export class FakeRule {
@@ -114,10 +118,12 @@ export class FakeRule {
     method: null,
     scheduleType: object | null,
     anchorDateKey: object | null,
-    catchUp: boolean | null,
+    catchUp: boolean | null
   ) {
     ruleCalls.push([ruleString, method, scheduleType, anchorDateKey, catchUp])
-    if (!ruleString.startsWith('FREQ=')) throw new Error('Unknown rule')
+    if (!ruleString.startsWith('FREQ=')) {
+      throw new Error('Unknown rule')
+    }
     this.ruleString = ruleString
     this.scheduleType = scheduleType ?? Schedule.Regularly
     this.anchorDateKey = anchorDateKey ?? Anchor.DueDate
@@ -136,7 +142,7 @@ class FakeTask {
   deferDate: Date | null = null
   dueDate: Date | null = null
   plannedDate: Date | null = null
-  tags: Array<FakeTag> = []
+  tags: FakeTag[] = []
   parent: FakeTask | null = null
   sequential = false
   estimatedMinutes: number | null = null
@@ -145,7 +151,7 @@ class FakeTask {
   repetitionRule: FakeRule | null = null
   constructor(
     public name: string,
-    public position?: unknown,
+    public position?: unknown
   ) {
     this.containingProject = projects.find((p) => p.ending === position) ?? null
     tasks.push(this)
@@ -169,10 +175,10 @@ class FakeTask {
       ? new Date()
       : (this.parent?.effectiveDropDate ?? null)
   }
-  addTags(more: ReadonlyArray<FakeTag>) {
+  addTags(more: readonly FakeTag[]) {
     this.tags = [...this.tags, ...more.filter((t) => !this.tags.includes(t))]
   }
-  removeTags(less: ReadonlyArray<FakeTag>) {
+  removeTags(less: readonly FakeTag[]) {
     this.tags = this.tags.filter((t) => !less.includes(t))
   }
   private resolve(status: object, completed: boolean) {
@@ -203,38 +209,40 @@ class FakeTask {
     if (allOccurrences) {
       this.taskStatus = Status.Dropped
       this.completed = false
-      for (const t of tasks) if (t.parent === this && !t.completed) t.drop(true)
-    } else this.resolve(Status.Dropped, false)
+      for (const t of tasks) {
+        if (t.parent === this && !t.completed) {
+          t.drop(true)
+        }
+      }
+    } else {
+      this.resolve(Status.Dropped, false)
+    }
   }
 }
 
+// The scripts call these with `new`, as OmniJS does, so each must stay a class.
 const globals = () => ({
-  Task: Object.assign(
-    function (name: string, position: unknown) {
-      return new FakeTask(name, position)
-    },
-    {
-      byIdentifier: (id: string) =>
-        tasks.find((t) => t.id.primaryKey === id) ?? null,
-      Status,
-      RepetitionRule: FakeRule,
-      RepetitionScheduleType: Schedule,
-      AnchorDateKey: Anchor,
-    },
-  ),
-  Tag: function (name: string, parent: FakeTag | null) {
-    const made = tag(`tag-${nextId++}`, name, parent)
-    tags.push(made)
-    return made
+  Task: class extends FakeTask {
+    static byIdentifier = (id: string) =>
+      tasks.find((t) => t.id.primaryKey === id) ?? null
+    static Status = Status
+    static RepetitionRule = FakeRule
+    static RepetitionScheduleType = Schedule
+    static AnchorDateKey = Anchor
   },
-  Project: Object.assign(
-    function (name: string, parentFolder: FakeFolder | null) {
-      const made = project(`project-${nextId++}`, name, parentFolder)
-      projects.push(made)
-      return made
-    },
-    { Status: ProjectStatus },
-  ),
+  Tag: class extends FakeTag {
+    constructor(name: string, parent: FakeTag | null) {
+      super(name, parent)
+      tags.push(this)
+    }
+  },
+  Project: class extends FakeProject {
+    static Status = ProjectStatus
+    constructor(name: string, parentFolder: FakeFolder | null) {
+      super(name, parentFolder)
+      projects.push(this)
+    }
+  },
   Perspective: { Custom: { all: [] } },
   get flattenedTasks() {
     return [...tasks]
@@ -252,7 +260,7 @@ const globals = () => ({
     return tags.filter((t) => t.parent === null)
   },
   inbox: { ending: 'inbox.ending' },
-  moveTasks: (moved: ReadonlyArray<FakeTask>, position: unknown) => {
+  moveTasks: (moved: readonly FakeTask[], position: unknown) => {
     moves.push([moved.map((t) => t.id.primaryKey), position])
     for (const t of moved) {
       t.containingProject = projects.find((p) => p.ending === position) ?? null
@@ -266,7 +274,7 @@ const globals = () => ({
 
 export const evaluate = <A>(
   script: Parameters<typeof program<A>>[0],
-  args: A,
+  args: A
 ) => JSON.parse(runInNewContext(program(script, args), globals()) as string)
 
 export const local = (
@@ -274,7 +282,7 @@ export const local = (
   mo: number,
   d: number,
   h: number,
-  mi: number,
+  mi: number
 ) => new Date(y, mo - 1, d, h, mi)
 
 export let slot: FakeTag
