@@ -175,12 +175,17 @@ const PER_ID_ERRORS: ReadonlySet<string> = new Set([
 ])
 
 // MCP structuredContent must be plain JSON, so an absent value has to be an absent key, not `undefined`.
-const defined = <T extends Record<string, unknown>>(
-  o: T
-): { [K in keyof T]?: Exclude<T[K], undefined> } =>
-  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as {
-    [K in keyof T]?: Exclude<T[K], undefined>
+// No field passed here is ever null; the null check only lets TypeScript narrow to NonNullable.
+const defined = <T extends Record<string, unknown>>(o: T) => {
+  const out: { [K in keyof T]?: NonNullable<T[K]> } = {}
+  for (const key of Object.keys(o) as (keyof T)[]) {
+    const value = o[key]
+    if (value !== undefined && value !== null) {
+      out[key] = value
+    }
   }
+  return out
+}
 
 // Slack sends "" for a field nobody filled in, so an empty string counts as absent.
 const firstNonEmpty = (...values: readonly (string | null | undefined)[]) =>
