@@ -781,7 +781,8 @@ if (schedule) {
         ]) {
           console.log(`  ${k}: ${JSON.stringify(row(k)?.availability)}`)
         }
-        return expectAll([
+        // Two lists, so neither function passes the complexity limit.
+        const ordering = (): [string, boolean][] => [
           [
             'trackedTaskIds narrowed or reordered tasks',
             same(
@@ -830,6 +831,8 @@ if (schedule) {
             same(preds('step1'), [ids.pack]) &&
               same(preds('step2'), [ids.step1]),
           ],
+        ]
+        const availability = (): [string, boolean][] => [
           [
             'Pack or Step 1 is not blocked by a predecessor',
             reasons('pack')?.includes('predecessor') === true &&
@@ -874,7 +877,8 @@ if (schedule) {
               ['open', 'completed', 'dropped', 'dropped', 'notFound', 'open']
             ),
           ],
-        ])
+        ]
+        return expectAll([...ordering(), ...availability()])
       }
     )
 
