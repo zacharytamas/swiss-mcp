@@ -136,14 +136,13 @@ declare const settings: { readonly objectForKey: (key: string) => unknown }
 // Helpers every script gets as its second argument.
 const lib = () => {
   // A script refuses with fail(); `run` turns the refusal into the script's answer.
-  class Refusal {
-    readonly failure: ScriptFailure
-    constructor(failure: ScriptFailure) {
-      this.failure = failure
-    }
-  }
+  const refusals = new WeakMap<Error, ScriptFailure>()
+  const refusalOf = (error: unknown) =>
+    error instanceof Error ? refusals.get(error) : undefined
   const fail = (_tag: ScriptFailure['_tag'], message: string): never => {
-    throw new Refusal({ _tag, message })
+    const error = new Error(message)
+    refusals.set(error, { _tag, message })
+    throw error
   }
 
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -272,10 +271,11 @@ const lib = () => {
       try {
         return [check(item, at)]
       } catch (error) {
-        if (!(error instanceof Refusal)) {
+        const failure = refusalOf(error)
+        if (failure === undefined) {
           throw error
         }
-        problems.push(error.failure)
+        problems.push(failure)
         return []
       }
     })
@@ -397,7 +397,7 @@ const lib = () => {
     }))
 
   return {
-    Refusal,
+    refusalOf,
     fail,
     local,
     date,
@@ -430,8 +430,9 @@ const run = <A>(makeLib: () => Lib, script: Script<A>, args: A) => {
   try {
     return JSON.stringify(script(args, omni))
   } catch (error) {
-    if (error instanceof omni.Refusal) {
-      return JSON.stringify(error.failure)
+    const failure = omni.refusalOf(error)
+    if (failure !== undefined) {
+      return JSON.stringify(failure)
     }
     throw error
   }
