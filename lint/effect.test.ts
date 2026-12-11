@@ -2,6 +2,19 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { Schema } from 'effect'
+
+// The fields of oxlint's --format=json report read here.
+const Report = Schema.Struct({
+  diagnostics: Schema.Array(
+    Schema.Struct({
+      code: Schema.String,
+      labels: Schema.Array(
+        Schema.Struct({ span: Schema.Struct({ line: Schema.Number }) })
+      ),
+    })
+  ),
+})
 
 const source = `import { Effect } from 'effect'
 export const plain = (n: number) => Effect.gen(function* () { return n })
@@ -30,15 +43,12 @@ const flagged = () => {
         '--format=json',
         path.join(dir, 'module.ts'),
       ],
-      // From the repo root, as bun run check runs it, so oxlint finds .oxlintrc.json and oxlint-tsgolint.
+      // From the repo root, as bun run check runs it, so oxlint finds oxlint.config.ts and oxlint-tsgolint.
       { cwd: path.join(import.meta.dir, '..') }
     )
-    const report = JSON.parse(stdout.toString()) as {
-      diagnostics: {
-        code: string
-        labels: { span: { line: number } }[]
-      }[]
-    }
+    const report = Schema.decodeUnknownSync(Report)(
+      JSON.parse(stdout.toString())
+    )
     return report.diagnostics
       .filter((d) => d.code === 'effect(no-gen-wrapper)')
       .map((d) => d.labels[0]?.span.line ?? 0)
