@@ -296,27 +296,38 @@ export const local = (
   mi: number
 ) => new Date(y, mo - 1, d, h, mi)
 
-export let slot: FakeTag
-export let morning: FakeTag
-export let housekeeping: FakeProject
+const byId = <T extends { id: { primaryKey: string } }>(
+  list: readonly T[],
+  id: string
+): T => {
+  const found = list.find((x) => x.id.primaryKey === id)
+  if (found === undefined) {
+    throw new Error(`The fake database has no ${id}; call reset() first.`)
+  }
+  return found
+}
+// Looked up on each call because reset() builds fresh objects.
+export const slot = () => byId(tags, 'slot')
+export const morning = () => byId(tags, 'morning')
+export const housekeeping = () => byId(projects, 'housekeeping')
 // Every test starts from this database.
 export const reset = () => {
   nextId = 1
   tasks.length = 0
   ruleCalls.length = 0
   moves.length = 0
-  slot = tag('slot', 'Slot')
-  morning = tag('morning', 'Morning', slot)
+  const slotTag = tag('slot', 'Slot')
+  const morningTag = tag('morning', 'Morning', slotTag)
   // Two tags named Errands: the top-level one is also a full path.
   tags.splice(
     0,
     tags.length,
-    slot,
-    morning,
+    slotTag,
+    morningTag,
     tag('home', 'Home'),
     tag('errands', 'Errands'),
-    tag('slot-errands', 'Errands', slot),
-    tag('evening', 'Evening', slot),
+    tag('slotTag-errands', 'Errands', slotTag),
+    tag('evening', 'Evening', slotTag),
     tag('evening2', 'Evening', tag('work', 'Work'))
   )
   const domestic = folder('domestic', 'Domestic')
@@ -330,12 +341,12 @@ export const reset = () => {
     folder('home-lists', 'Lists', home),
     folder('work-lists', 'Lists', work),
   ]
-  housekeeping = project('housekeeping', 'Housekeeping', domestic)
+  const housekeepingProject = project('housekeeping', 'Housekeeping', domestic)
   // Two projects named Garden: the top-level one is also a full path.
   projects.splice(
     0,
     projects.length,
-    housekeeping,
+    housekeepingProject,
     project('garden', 'Garden'),
     project('domestic-garden', 'Garden', domestic),
     project('home-shopping', 'Shopping', home),

@@ -205,7 +205,7 @@ describe('updateTask', () => {
       deferDate: local(2026, 10, 27, 6, 0),
       dueDate: local(2026, 10, 28, 17, 0),
       repetitionRule: new FakeRule('FREQ=DAILY', null, null, null, null),
-      tags: [morning],
+      tags: [morning()],
     })
 
     const reply = evaluate(
@@ -245,7 +245,7 @@ describe('updateTask', () => {
   })
 
   test('replaces the tags with the given ones, in the given order', () => {
-    const task = existing({ tags: [morning, slot] })
+    const task = existing({ tags: [morning(), slot()] })
 
     const reply = evaluate(
       updateTask,
@@ -315,7 +315,7 @@ describe('updateTask', () => {
   })
 
   test('an unknown tag changes nothing at all', () => {
-    const task = existing({ tags: [morning] })
+    const task = existing({ tags: [morning()] })
 
     const reply = evaluate(
       updateTask,
@@ -328,7 +328,7 @@ describe('updateTask', () => {
     )
 
     expect(reply._tag).toBe('OmniFocusTagNotFound')
-    expect([task.name, task.tags]).toEqual(['Existing', [morning]])
+    expect([task.name, task.tags]).toEqual(['Existing', [morning()]])
   })
 
   test('project moves the task to the end of that project, and clearing project moves it to the Inbox', () => {
@@ -360,7 +360,7 @@ describe('updateTask', () => {
   })
 
   test('a task already where it should go is not moved', () => {
-    const inProject = existing({ containingProject: housekeeping })
+    const inProject = existing({ containingProject: housekeeping() })
     const inInbox = existing()
 
     evaluate(
@@ -384,8 +384,8 @@ describe('updateTask', () => {
     "refuses to move a project's own task with %j, and changes nothing",
     (fields) => {
       const task = existing({
-        containingProject: housekeeping,
-        project: housekeeping,
+        containingProject: housekeeping(),
+        project: housekeeping(),
       })
 
       const reply = evaluate(
@@ -705,8 +705,8 @@ describe('dropTasks', () => {
     const fine = existing({ name: 'Fine' })
     const root = existing({
       name: 'Housekeeping',
-      containingProject: housekeeping,
-      project: housekeeping,
+      containingProject: housekeeping(),
+      project: housekeeping(),
     })
 
     const reply = drop(
@@ -763,7 +763,7 @@ describe('findTasks', () => {
   })
 
   test('a tag matches the tags nested under it, and a name matches every tag that has it', () => {
-    existing({ name: 'Stretch', tags: [morning] })
+    existing({ name: 'Stretch', tags: [morning()] })
     const evenings = tags.filter((t) => t.name === 'Evening')
     existing({ name: 'Read', tags: evenings.slice(0, 1) })
     existing({ name: 'Log off', tags: evenings.slice(1) })
@@ -824,8 +824,8 @@ describe('findTasks', () => {
       for (let i = 0; i < count; i += 1) {
         existing({
           name: `Task ${i}`,
-          containingProject: housekeeping,
-          tags: [morning],
+          containingProject: housekeeping(),
+          tags: [morning()],
         })
       }
       for (const selector of [{ project: 'housekeeping' }, { tag: 'slot' }]) {
@@ -865,7 +865,7 @@ const withId = (id: string, fields: Parameters<typeof existing>[0] = {}) =>
 
 describe('scheduleSnapshot', () => {
   type Fields = Parameters<typeof existing>[0]
-  const rootOf = (of: typeof housekeeping, fields: Fields = {}) =>
+  const rootOf = (of: ReturnType<typeof housekeeping>, fields: Fields = {}) =>
     existing({
       name: of.name,
       project: of,
@@ -886,7 +886,7 @@ describe('scheduleSnapshot', () => {
     })
 
   test('a task after a parallel group waits for the group, which waits for each remaining task in it', () => {
-    const trip = rootOf(housekeeping)
+    const trip = rootOf(housekeeping())
     const laundry = inside(trip, 'Laundry')
     const wash = inside(laundry, 'Wash')
     inside(laundry, 'Dry')
@@ -909,7 +909,7 @@ describe('scheduleSnapshot', () => {
   })
 
   test('in a sequential group each task waits for the remaining one before it, and the first for what the group waits for', () => {
-    const house = rootOf(housekeeping)
+    const house = rootOf(housekeeping())
     inside(house, 'Clear out')
     const move = inside(house, 'Move', { sequential: true })
     inside(move, 'Pack')
@@ -946,7 +946,7 @@ describe('scheduleSnapshot', () => {
       name: 'Call',
       plannedDate: local(2026, 11, 2, 9, 0),
     })
-    const house = rootOf(housekeeping, {
+    const house = rootOf(housekeeping(), {
       deferDate: local(2026, 11, 2, 6, 0),
     })
     const tidy = inside(house, 'Tidy', { dueDate: local(2026, 11, 3, 17, 0) })
@@ -980,9 +980,9 @@ describe('scheduleSnapshot', () => {
   test("availability is OmniFocus's Blocked status with every cause it can name, and unknown when it names none", () => {
     const bikes = rootOf(project('bikes', 'Bikes', null, ProjectStatus.OnHold))
     const brakes = inside(bikes, 'Fix brakes', { taskStatus: Status.Blocked })
-    slot.status = TagStatus.OnHold
-    existing({ name: 'Stretch', tags: [slot], taskStatus: Status.Blocked })
-    existing({ name: 'Run', tags: [morning], taskStatus: Status.Blocked })
+    slot().status = TagStatus.OnHold
+    existing({ name: 'Stretch', tags: [slot()], taskStatus: Status.Blocked })
+    existing({ name: 'Run', tags: [morning()], taskStatus: Status.Blocked })
     const garden = rootOf(project('garden', 'Garden'))
     inside(garden, 'Buy seeds')
     inside(garden, 'Sow', {
@@ -1107,7 +1107,7 @@ describe('scheduleSnapshot', () => {
   })
 
   test('a task its project does not list among its tasks fails rather than losing its order', () => {
-    const house = rootOf(housekeeping)
+    const house = rootOf(housekeeping())
     inside(house, 'Sweep')
     Object.defineProperty(house, 'children', { value: [] })
 

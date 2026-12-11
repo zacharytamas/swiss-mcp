@@ -154,7 +154,7 @@ describe('createProject', () => {
 
 describe('read scripts', () => {
   test('snapshot holds open tasks only, with the fields perspective rules look at', () => {
-    existing({ tags: [morning], deferDate: local(2026, 11, 1, 6, 0) })
+    existing({ tags: [morning()], deferDate: local(2026, 11, 1, 6, 0) })
     existing({ taskStatus: Status.Completed })
     existing({ taskStatus: Status.Dropped })
     const parent = existing({ taskStatus: Status.Next })
@@ -191,7 +191,7 @@ describe('read scripts', () => {
         folder('outside', 'Outside', folder('domestic', 'Domestic'))
       ),
     })
-    existing({ containingProject: housekeeping })
+    existing({ containingProject: housekeeping() })
     existing()
 
     expect(
@@ -214,7 +214,7 @@ describe('read scripts', () => {
     projects.splice(
       0,
       projects.length,
-      housekeeping,
+      housekeeping(),
       project('taxes', 'Taxes', null, ProjectStatus.Done),
       project('bikes', 'Bikes', null, ProjectStatus.OnHold)
     )
