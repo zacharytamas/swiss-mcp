@@ -10,7 +10,7 @@ export default defineConfig({
     'location/schema-location': 'error',
     'location/error-location': 'error',
     'effect/no-gen-wrapper': 'error',
-    // AGENTS.md groups a module's error classes in one `*-errors.ts`.
+    // Group related classes by module across the project, as in error files and the OmniFocus fake.
     'eslint/max-classes-per-file': 'off',
   },
   options: {

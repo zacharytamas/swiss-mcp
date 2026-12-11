@@ -12,7 +12,7 @@ const comments = Schema.decodeUnknownSync(ReviewComments)(
 )
 
 const findings = comments
-  .filter((c) => c.in_reply_to_id === undefined)
+  .filter((c) => c.in_reply_to_id === undefined || c.in_reply_to_id === null)
   .map((c) => ({
     when: c.created_at.slice(11, 16),
     path: c.path,
