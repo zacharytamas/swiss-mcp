@@ -1,15 +1,15 @@
 // Census of PR review findings: which code each one lands on. Usage: bun scripts/review-census.ts [pr]
 // Reads the PR's top-level review comments with `gh` and groups them by file and by the boundary they touch.
+import { Schema } from 'effect'
+import { ReviewComments } from './review-census-schema.ts'
+
 const pr = Bun.argv[2] ?? '1'
 const repoOutput =
   await Bun.$`gh repo view --json nameWithOwner -q .nameWithOwner`.text()
 const repo = repoOutput.trim()
-const comments: {
-  path: string
-  body: string
-  in_reply_to_id?: number
-  created_at: string
-}[] = await Bun.$`gh api repos/${repo}/pulls/${pr}/comments --paginate`.json()
+const comments = Schema.decodeUnknownSync(ReviewComments)(
+  await Bun.$`gh api repos/${repo}/pulls/${pr}/comments --paginate`.json()
+)
 
 const findings = comments
   .filter((c) => c.in_reply_to_id === undefined)
