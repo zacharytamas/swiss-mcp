@@ -32,5 +32,10 @@ export default defineConfig({
       files: ['**/*-schema.ts'],
       rules: { 'eslint/no-redeclare': 'off' },
     },
+    {
+      // These drive a real app one call at a time: each call is timed, and some repeat a call to check a retry.
+      files: ['scripts/verify-*.ts'],
+      rules: { 'eslint/no-await-in-loop': 'off' },
+    },
   ],
 })
