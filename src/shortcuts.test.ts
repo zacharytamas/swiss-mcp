@@ -20,7 +20,8 @@ import {
   ShortcutOutputInvalid,
   ShortcutTimedOut,
 } from './shortcuts-errors.ts'
-import { parseListing, type ShortcutContract, Shortcuts } from './shortcuts.ts'
+import { parseListing, Shortcuts } from './shortcuts.ts'
+import type { ShortcutContract } from './shortcuts.ts'
 
 const ID = '46CFA397-9F0C-4CE9-92B1-3C92D17C8EB3'
 const LISTING = `Log Water (11111111-1111-4111-8111-111111111111)\nswiss-json (${ID})\n`
@@ -31,13 +32,13 @@ const contract: ShortcutContract<typeof Payload, typeof Payload> = {
   output: Payload,
 }
 
-type Reply = {
+interface Reply {
   readonly stdout: string
   readonly stderr: string
   readonly code: number
 }
-type Spawned = {
-  readonly args: ReadonlyArray<string>
+interface Spawned {
+  readonly args: readonly string[]
   readonly stdin: unknown
   readonly inputJson?: string
 }
@@ -61,24 +62,25 @@ const handleFor = (reply: Reply) =>
 
 // Answers `list` with LISTING and `run` with `onRun`, recording every spawn and the JSON Shortcuts would receive.
 const fakeCli = (onRun: (inputJson: string) => Reply, listing = LISTING) => {
-  const spawned: Array<Spawned> = []
+  const spawned: Spawned[] = []
   const layer = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(
     ChildProcessSpawner.make((command) =>
-      Effect.gen(function* () {
-        if (!ChildProcess.isStandardCommand(command))
+      Effect.gen(function* spawn() {
+        if (!ChildProcess.isStandardCommand(command)) {
           return yield* Effect.die('piped command')
+        }
         const { args, options } = command
         if (args[0] === 'list') {
           spawned.push({ args, stdin: options.stdin })
           return handleFor({ stdout: listing, stderr: '', code: 0 })
         }
-        const inputJson = yield* Effect.promise(() =>
-          Bun.file(args[3] ?? '').text(),
+        const inputJson = yield* Effect.promise(
+          async () => await Bun.file(args[3] ?? '').text()
         )
         spawned.push({ args, stdin: options.stdin, inputJson })
         return handleFor(onRun(inputJson))
-      }),
-    ),
+      })
+    )
   )
   return { spawned, layer }
 }
@@ -88,7 +90,7 @@ const hanging = () => {
   let killed = false
   const layer = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(
     ChildProcessSpawner.make((command) =>
-      Effect.gen(function* () {
+      Effect.gen(function* spawn() {
         if (
           ChildProcess.isStandardCommand(command) &&
           command.args[0] === 'list'
@@ -99,13 +101,13 @@ const hanging = () => {
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             killed = true
-          }).pipe(Effect.andThen(Deferred.succeed(done, 143))),
+          }).pipe(Effect.andThen(Deferred.succeed(done, 143)))
         )
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(2),
           exitCode: Effect.map(
             Deferred.await(done),
-            ChildProcessSpawner.ExitCode,
+            ChildProcessSpawner.ExitCode
           ),
           isRunning: Effect.map(Deferred.isDone(done), (settled) => !settled),
           kill: () => Effect.asVoid(Deferred.succeed(done, 143)),
@@ -117,20 +119,21 @@ const hanging = () => {
           getOutputFd: () => Stream.empty,
           unref: Effect.succeed(Effect.void),
         })
-      }),
-    ),
+      })
+    )
   )
   return { killed: () => killed, layer }
 }
 
 // Reports each of `fronts` in turn as the frontmost app (the last one repeats), recording every call.
-const fakeFocus = (...fronts: ReadonlyArray<string | undefined>) => {
-  const calls: Array<string> = []
+const fakeFocus = (...fronts: readonly (string | undefined)[]) => {
+  const calls: string[] = []
   let reads = 0
   const layer = Layer.succeed(Focus)(
     Focus.of({
       frontmost: Effect.sync(() => {
-        const front = fronts[Math.min(reads++, fronts.length - 1)]
+        const front = fronts[Math.min(reads, fronts.length - 1)]
+        reads += 1
         calls.push(`frontmost ${front ?? 'none'}`)
         return Option.fromNullishOr(front)
       }),
@@ -138,43 +141,41 @@ const fakeFocus = (...fronts: ReadonlyArray<string | undefined>) => {
         Effect.sync(() => {
           calls.push(`activate ${bundleId}`)
         }),
-    }),
+    })
   )
   return { calls, layer }
 }
 
-const runWith = <A, E>(
+const runWith = async <A, E>(
   layer: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>,
   effect: Effect.Effect<A, E, Shortcuts>,
-  focus: Layer.Layer<Focus> = fakeFocus().layer,
+  focus: Layer.Layer<Focus> = fakeFocus().layer
 ) =>
-  Effect.runPromiseExit(
+  await Effect.runPromiseExit(
     effect.pipe(
       Effect.provide(
         Shortcuts.layer.pipe(
-          Layer.provide(Layer.mergeAll(layer, focus, BunFileSystem.layer)),
-        ),
-      ),
-    ),
+          Layer.provide(Layer.mergeAll(layer, focus, BunFileSystem.layer))
+        )
+      )
+    )
   )
 
 const failureOf = <A, E>(exit: Exit.Exit<A, E>) =>
   Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit
 
-const call = (input: unknown, c: typeof contract = contract) =>
-  Effect.flatMap(Shortcuts, (shortcuts) =>
-    shortcuts.run(c, input as typeof Payload.Type),
-  )
+const call = (input: typeof Payload.Type, c: typeof contract = contract) =>
+  Shortcuts.use((shortcuts) => shortcuts.run(c, input))
 
 describe('parseListing', () => {
   test('keeps parentheses inside names, groups duplicates, and skips lines without an id', () => {
     const other = '11111111-1111-4111-8111-111111111111'
-    expect<Record<string, ReadonlyArray<string>>>(
+    expect<Record<string, readonly string[]>>(
       Object.fromEntries(
         parseListing(
-          `Stop (Driving) Task (${ID})\nnot a shortcut line\nswiss-due (${ID})\nswiss-due (${other})\n`,
-        ),
-      ),
+          `Stop (Driving) Task (${ID})\nnot a shortcut line\nswiss-due (${ID})\nswiss-due (${other})\n`
+        )
+      )
     ).toEqual({ 'Stop (Driving) Task': [ID], 'swiss-due': [ID, other] })
   })
 })
@@ -185,7 +186,7 @@ describe('Shortcuts.run', () => {
 
     const exit = await runWith(
       cli.layer,
-      call({ greeting: 'Zoë 🎉', count: 2 }),
+      call({ greeting: 'Zoë 🎉', count: 2 })
     )
 
     expect(exit).toEqual(Exit.succeed({ greeting: 'Zoë 🎉', count: 2 }))
@@ -194,7 +195,7 @@ describe('Shortcuts.run', () => {
         args: [...args],
         stdin,
         inputJson,
-      })),
+      }))
     ).toEqual([
       {
         args: ['list', '--show-identifiers'],
@@ -221,7 +222,7 @@ describe('Shortcuts.run', () => {
   test('refuses to guess when two shortcuts share the name', async () => {
     const cli = fakeCli(
       () => ({ stdout: '[]', stderr: '', code: 0 }),
-      `swiss-json (${ID})\nswiss-json (11111111-1111-4111-8111-111111111111)\n`,
+      `swiss-json (${ID})\nswiss-json (11111111-1111-4111-8111-111111111111)\n`
     )
 
     const exit = await runWith(cli.layer, call({ greeting: 'hi', count: 1 }))
@@ -233,25 +234,23 @@ describe('Shortcuts.run', () => {
         stderr: '',
         message:
           '2 shortcuts are named "swiss-json"; delete the extras in Shortcuts so the right one runs.',
-      }),
+      })
     )
     expect(cli.spawned.map(({ args }) => args[0])).toEqual(['list'])
   })
 
   test('rejects an unknown input key before touching the CLI', async () => {
     const cli = fakeCli(() => ({ stdout: '', stderr: '', code: 0 }))
+    const withExtraKey = { greeting: 'hi', count: 1, extra: true }
 
-    const exit = await runWith(
-      cli.layer,
-      call({ greeting: 'hi', count: 1, extra: true }),
-    )
+    const exit = await runWith(cli.layer, call(withExtraKey))
 
     expect(failureOf(exit)).toEqual(
       new ShortcutInputInvalid({
         shortcut: 'swiss-json',
         message:
           'swiss-json input is invalid: Expected no excess property\n  at ["extra"]',
-      }),
+      })
     )
     expect(cli.spawned).toEqual([])
   })
@@ -259,7 +258,7 @@ describe('Shortcuts.run', () => {
   test('reports ShortcutNotFound when the name is not in the library', async () => {
     const cli = fakeCli(
       () => ({ stdout: '', stderr: '', code: 0 }),
-      'Log Water (11111111-1111-4111-8111-111111111111)\n',
+      'Log Water (11111111-1111-4111-8111-111111111111)\n'
     )
 
     const exit = await runWith(cli.layer, call({ greeting: 'hi', count: 1 }))
@@ -268,7 +267,7 @@ describe('Shortcuts.run', () => {
       new ShortcutNotFound({
         shortcut: 'swiss-json',
         message: 'The shortcut "swiss-json" is not installed in Shortcuts.',
-      }),
+      })
     )
     expect(cli.spawned.map(({ args }) => args[0])).toEqual(['list'])
   })
@@ -284,7 +283,7 @@ describe('Shortcuts.run', () => {
         exitCode: 1,
         stderr: 'boom\n',
         message: 'swiss-json failed (exit 1): boom',
-      }),
+      })
     )
   })
 
@@ -292,7 +291,7 @@ describe('Shortcuts.run', () => {
     const List = Schema.Array(Schema.String)
     const cli = fakeCli(() => ({ stdout: '\n', stderr: '', code: 0 }))
     const run = (whenEmpty?: string) =>
-      Effect.flatMap(Shortcuts, (shortcuts) =>
+      Shortcuts.use((shortcuts) =>
         shortcuts.run(
           {
             name: 'swiss-json',
@@ -300,13 +299,13 @@ describe('Shortcuts.run', () => {
             output: List,
             ...(whenEmpty === undefined ? {} : { whenEmpty }),
           },
-          { greeting: 'hi', count: 1 },
-        ),
+          { greeting: 'hi', count: 1 }
+        )
       )
 
     expect(await runWith(cli.layer, run('[]'))).toEqual(Exit.succeed([]))
     expect(failureOf(await runWith(cli.layer, run()))).toBeInstanceOf(
-      ShortcutOutputInvalid,
+      ShortcutOutputInvalid
     )
   })
 
@@ -321,7 +320,7 @@ describe('Shortcuts.run', () => {
         output: 'not json {',
         message:
           'swiss-json ran, but its output is invalid, so any changes it makes have already happened: Expected a valid JSON string',
-      }),
+      })
     )
   })
 
@@ -330,7 +329,7 @@ describe('Shortcuts.run', () => {
 
     const exit = await runWith(
       cli.layer,
-      call({ greeting: 'hi', count: 1 }, { ...contract, timeout: '20 millis' }),
+      call({ greeting: 'hi', count: 1 }, { ...contract, timeout: '20 millis' })
     )
 
     expect(failureOf(exit)).toEqual(
@@ -339,7 +338,7 @@ describe('Shortcuts.run', () => {
         timeoutMs: 20,
         message:
           'swiss-json timed out after 20 ms. It may still have run, so do not retry blindly. A pending macOS permission prompt is the usual cause.',
-      }),
+      })
     )
     expect(cli.killed()).toBe(true)
   })
@@ -352,12 +351,12 @@ describe('Shortcuts.run with stealsFocus', () => {
   const runStealing = async (
     focus: ReturnType<typeof fakeFocus>,
     cli: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner> = echo.layer,
-    c: typeof contract = stealing,
+    c: typeof contract = stealing
   ) => {
     const exit = await runWith(
       cli,
       call({ greeting: 'hi', count: 1 }, c),
-      focus.layer,
+      focus.layer
     )
     return {
       exit,
@@ -367,7 +366,7 @@ describe('Shortcuts.run with stealsFocus', () => {
 
   test('hands focus back when a thief took it', async () => {
     const { exit, activated } = await runStealing(
-      fakeFocus('com.t3tools.t3code', DUE),
+      fakeFocus('com.t3tools.t3code', DUE)
     )
 
     expect(exit).toEqual(Exit.succeed({ greeting: 'hi', count: 1 }))
@@ -376,7 +375,7 @@ describe('Shortcuts.run with stealsFocus', () => {
 
   test('recognises every listed thief', async () => {
     const { activated } = await runStealing(
-      fakeFocus('com.t3tools.t3code', 'com.phocusllp.duemac'),
+      fakeFocus('com.t3tools.t3code', 'com.phocusllp.duemac')
     )
 
     expect(activated).toEqual(['activate com.t3tools.t3code'])
@@ -384,7 +383,7 @@ describe('Shortcuts.run with stealsFocus', () => {
 
   test('leaves an app the user switched to in front', async () => {
     const { activated } = await runStealing(
-      fakeFocus('com.t3tools.t3code', 'com.apple.Safari'),
+      fakeFocus('com.t3tools.t3code', 'com.apple.Safari')
     )
 
     expect(activated).toEqual([])
@@ -407,7 +406,7 @@ describe('Shortcuts.run with stealsFocus', () => {
 
     const { exit, activated } = await runStealing(
       fakeFocus('com.t3tools.t3code', DUE),
-      failing.layer,
+      failing.layer
     )
 
     expect(failureOf(exit)).toBeInstanceOf(ShortcutFailed)
@@ -418,7 +417,7 @@ describe('Shortcuts.run with stealsFocus', () => {
     const { exit, activated } = await runStealing(
       fakeFocus('com.t3tools.t3code', DUE),
       hanging().layer,
-      { ...stealing, timeout: '20 millis' },
+      { ...stealing, timeout: '20 millis' }
     )
 
     expect(failureOf(exit)).toBeInstanceOf(ShortcutTimedOut)
@@ -426,12 +425,14 @@ describe('Shortcuts.run with stealsFocus', () => {
   })
 
   test('never touches Focus for a contract without stealsFocus, or with none listed', async () => {
-    for (const c of [contract, { ...contract, stealsFocus: [] }]) {
-      const focus = fakeFocus('com.t3tools.t3code', DUE)
+    await Promise.all(
+      [contract, { ...contract, stealsFocus: [] }].map(async (c) => {
+        const focus = fakeFocus('com.t3tools.t3code', DUE)
 
-      await runStealing(focus, echo.layer, c)
+        await runStealing(focus, echo.layer, c)
 
-      expect(focus.calls).toEqual([])
-    }
+        expect(focus.calls).toEqual([])
+      })
+    )
   })
 })

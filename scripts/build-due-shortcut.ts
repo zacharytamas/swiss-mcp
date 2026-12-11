@@ -1,13 +1,6 @@
 import { mkdir } from 'node:fs/promises'
-import {
-  type Attachment,
-  ref,
-  Shortcut,
-  shortcutInput,
-  subject,
-  type TokenString,
-  text,
-} from 'shortcutkit'
+import { ref, Shortcut, shortcutInput, subject, text } from 'shortcutkit'
+import type { Attachment, TokenString } from 'shortcutkit'
 
 // Read from Due 26.4.4 (Setapp): Contents/Resources/Metadata.appintents/extract.actionsdata and `codesign -dv`.
 const DUE = {
@@ -33,8 +26,9 @@ const aggrandize = (a: Ref, aggrandizement: Record<string, string>): Ref => ({
   Value: {
     ...a.Value,
     Aggrandizements: [
-      ...((a.Value.Aggrandizements as ReadonlyArray<Record<string, string>>) ??
-        []),
+      ...(Array.isArray(a.Value.Aggrandizements)
+        ? a.Value.Aggrandizements
+        : []),
       aggrandizement,
     ],
   },
@@ -68,7 +62,7 @@ const due = (intent: string, params: Record<string, unknown>) =>
     AppIntentDescriptor: { ...DUE, AppIntentIdentifier: intent },
     ShowWhenRun: false,
     ...params,
-  } as never)
+  })
 
 // Due's reminder Find only honours "Title contains" (measured on Due 26.4.4): no condition, "does not contain",
 // "has any value" and date conditions all return nothing. So "every reminder" is "title contains any letter, digit
@@ -100,7 +94,7 @@ const when = (
   value: Ref,
   equals: TokenString,
   body: () => void,
-  otherwise?: 'nothing',
+  otherwise?: 'nothing'
 ) => {
   const gid = crypto.randomUUID().toUpperCase()
   s.action('is.workflow.actions.conditional', {
@@ -130,21 +124,21 @@ const record = (fields: Record<string, TokenString>) =>
             WFItemType: 0,
             WFKey: text(key),
             WFValue: value,
-          }),
+          })
         ),
       },
     },
   })
 
 const reminder = (item: Ref) => {
-  const due = s.action('is.workflow.actions.format.date', {
+  const formatted = s.action('is.workflow.actions.format.date', {
     WFDateFormatStyle: 'ISO 8601',
     WFISO8601IncludeTime: true,
     WFDate: text(property(item, 'dueDate')),
   })
   return record({
     title: text(property(item, 'title')),
-    dueDate: text(ref(due, 'Formatted Date')),
+    dueDate: text(ref(formatted, 'Formatted Date')),
   })
 }
 
@@ -169,14 +163,18 @@ const respond = (items: Ref) => {
 // SWISS_DUE_OPS=reminders.list,timers.stop builds a shortcut with only those ops, for isolating a failing action.
 const only = process.env.SWISS_DUE_OPS?.split(',')
 const op = (name: string, body: () => void) => {
-  if (!only || only.includes(name)) when(field('op'), text(name), body)
+  if (!only || only.includes(name)) {
+    when(field('op'), text(name), body)
+  }
 }
 
-op('reminders.list', () =>
+op('reminders.list', () => {
   respond(
-    forEach(ref(findReminders(), 'Reminders'), () => reminder(repeatItem)),
-  ),
-)
+    forEach(ref(findReminders(), 'Reminders'), () => {
+      reminder(repeatItem)
+    })
+  )
+})
 
 op('reminders.create', () => {
   const created = due('CreateReminderIntent', {
@@ -207,9 +205,9 @@ for (const [name, act] of [
       }),
   ],
 ] as const) {
-  op(name, () =>
+  op(name, () => {
     respond(
-      forEach(ref(findReminders(text(field('title'))), 'Reminders'), () =>
+      forEach(ref(findReminders(text(field('title'))), 'Reminders'), () => {
         when(
           property(repeatItem, 'title'),
           text(field('title')),
@@ -217,11 +215,11 @@ for (const [name, act] of [
             act(repeatItem)
             record({ title: text(property(repeatItem, 'title')) })
           },
-          'nothing',
-        ),
-      ),
-    ),
-  )
+          'nothing'
+        )
+      })
+    )
+  })
 }
 
 // Due has no usable Find for timers (the action is missing in Shortcuts), so timers are named directly and Due
@@ -237,7 +235,7 @@ for (const [name, intent] of [
       syncWhenRun: false,
     })
     respond(
-      ref(record({ name: text(asText(ref(timer, 'Timer'))) }), 'Dictionary'),
+      ref(record({ name: text(asText(ref(timer, 'Timer'))) }), 'Dictionary')
     )
   })
 }

@@ -7,7 +7,7 @@ const Maybe = <S extends Schema.Top>(s: S) =>
 // Content Slack keeps outside `text`. A shape this doesn't expect reads as absent instead of failing the whole page.
 const Loose = <S extends Schema.Top>(s: S) =>
   Schema.optional(
-    Schema.NullishOr(s).pipe(Schema.catchDecoding(() => Effect.succeedNone)),
+    Schema.NullishOr(s).pipe(Schema.catchDecoding(() => Effect.succeedNone))
   )
 
 const TextObject = Schema.Struct({
@@ -26,9 +26,9 @@ const Style = Schema.Struct({
 export interface RawBlock {
   readonly type: string
   readonly text?: string | TextObject | undefined
-  readonly fields?: ReadonlyArray<TextObject> | undefined
-  readonly elements?: ReadonlyArray<RawBlock> | undefined
-  readonly rows?: ReadonlyArray<ReadonlyArray<RawBlock>> | undefined
+  readonly fields?: readonly TextObject[] | undefined
+  readonly elements?: readonly RawBlock[] | undefined
+  readonly rows?: readonly (readonly RawBlock[])[] | undefined
   readonly value?: number | string | undefined
   readonly url?: string | undefined
   readonly user_id?: string | undefined
@@ -47,12 +47,12 @@ const RawBlock: Schema.Codec<RawBlock> = Schema.Struct({
   text: Schema.optional(Schema.Union([Schema.String, TextObject])),
   fields: Schema.optional(Schema.Array(TextObject)),
   elements: Schema.optional(
-    Schema.Array(Schema.suspend((): Schema.Codec<RawBlock> => RawBlock)),
+    Schema.Array(Schema.suspend((): Schema.Codec<RawBlock> => RawBlock))
   ),
   rows: Schema.optional(
     Schema.Array(
-      Schema.Array(Schema.suspend((): Schema.Codec<RawBlock> => RawBlock)),
-    ),
+      Schema.Array(Schema.suspend((): Schema.Codec<RawBlock> => RawBlock))
+    )
   ),
   value: Schema.optional(Schema.Union([Schema.Finite, Schema.String])),
   url: Schema.optional(Schema.String),
@@ -83,14 +83,14 @@ const Content = {
             Schema.Struct({
               title: Maybe(Schema.String),
               value: Maybe(Schema.String),
-            }),
-          ),
+            })
+          )
         ),
         blocks: Blocks,
         fallback: Maybe(Schema.String),
         footer: Maybe(Schema.String),
-      }),
-    ),
+      })
+    )
   ),
   files: Loose(
     Schema.Array(
@@ -98,8 +98,8 @@ const Content = {
         name: Maybe(Schema.String),
         title: Maybe(Schema.String),
         mimetype: Maybe(Schema.String),
-      }),
-    ),
+      })
+    )
   ),
 }
 
@@ -185,7 +185,7 @@ export const UsergroupsList = Schema.Struct({
   usergroups: Schema.Array(RawUsergroup),
 })
 const Cursor = Schema.optional(
-  Schema.Struct({ next_cursor: Schema.optional(Schema.String) }),
+  Schema.Struct({ next_cursor: Schema.optional(Schema.String) })
 )
 export const MessagePage = Schema.Struct({
   messages: Schema.Array(RawMessage),
@@ -194,7 +194,7 @@ export const MessagePage = Schema.Struct({
 })
 export const ImPage = Schema.Struct({
   channels: Schema.Array(
-    Schema.Struct({ id: Schema.String, user: Schema.String }),
+    Schema.Struct({ id: Schema.String, user: Schema.String })
   ),
   response_metadata: Cursor,
 })
@@ -215,7 +215,7 @@ export const ReactionsList = Schema.Struct({
       type: Schema.String,
       channel: Schema.optional(Schema.String),
       message: Schema.optional(RawMessage),
-    }),
+    })
   ),
   response_metadata: Cursor,
 })
@@ -243,8 +243,8 @@ export const Message = Schema.Struct({
         name: Schema.String,
         count: Schema.Finite,
         byMe: Schema.Boolean,
-      }),
-    ),
+      })
+    )
   ),
 })
 export type Message = typeof Message.Type
@@ -254,7 +254,7 @@ export const Reaction = Schema.Struct({
   count: Schema.Finite,
   byMe: Schema.Boolean,
   users: Schema.Array(
-    Schema.Struct({ id: Schema.String, name: Schema.String }),
+    Schema.Struct({ id: Schema.String, name: Schema.String })
   ),
 })
 
@@ -299,10 +299,10 @@ export const ToolFailure = Schema.Struct({
 export const Count = (maximum: number) =>
   Schema.Int.check(Schema.isBetween({ minimum: 1, maximum }))
 export const Hours = Schema.Finite.check(
-  Schema.isBetween({ minimum: 0, maximum: 24 * 90 }),
+  Schema.isBetween({ minimum: 0, maximum: 24 * 90 })
 )
 export const Since = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/, { message: 'must be YYYY-MM-DD' }),
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u, { message: 'must be YYYY-MM-DD' })
 )
   .annotate({ description: 'Earliest day to include, YYYY-MM-DD, inclusive.' })
   .check(
@@ -314,17 +314,17 @@ export const Since = Schema.String.check(
         back.getUTCDate() === d
         ? undefined
         : `${s} does not exist`
-    }),
+    })
   )
 export const Locator = {
   permalink: Schema.optional(
     Schema.String.annotate({
       description:
         'A Slack message link (…/archives/C…/p…). Replaces channel and ts.',
-    }),
+    })
   ),
   channel: Schema.optional(
-    Schema.String.annotate({ description: 'Conversation ID: C…, G… or D….' }),
+    Schema.String.annotate({ description: 'Conversation ID: C…, G… or D….' })
   ),
 }
 const MessageLocator = {
@@ -332,7 +332,7 @@ const MessageLocator = {
   ts: Schema.optional(
     Schema.String.annotate({
       description: 'Message ts, e.g. "1508284197.000015".',
-    }),
+    })
   ),
 }
 export const ReactionTarget = Schema.Struct(MessageLocator)

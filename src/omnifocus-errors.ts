@@ -4,109 +4,109 @@ const fields = { message: Schema.String }
 
 export class OmniFocusFailed extends Schema.TaggedError<OmniFocusFailed>()(
   'OmniFocusFailed',
-  { ...fields, exitCode: Schema.Finite, stderr: Schema.String },
+  { ...fields, exitCode: Schema.Finite, stderr: Schema.String }
 ) {}
 
 export class OmniFocusTimedOut extends Schema.TaggedError<OmniFocusTimedOut>()(
   'OmniFocusTimedOut',
-  { ...fields, timeoutMs: Schema.Finite },
+  { ...fields, timeoutMs: Schema.Finite }
 ) {}
 
 export class OmniFocusOutputInvalid extends Schema.TaggedError<OmniFocusOutputInvalid>()(
   'OmniFocusOutputInvalid',
-  { ...fields, output: Schema.String },
+  { ...fields, output: Schema.String }
 ) {}
 
 export class OmniFocusPerspectiveNotFound extends Schema.TaggedError<OmniFocusPerspectiveNotFound>()(
   'OmniFocusPerspectiveNotFound',
-  { ...fields, perspective: Schema.String },
+  { ...fields, perspective: Schema.String }
 ) {}
 
 export class OmniFocusPerspectiveAmbiguous extends Schema.TaggedError<OmniFocusPerspectiveAmbiguous>()(
   'OmniFocusPerspectiveAmbiguous',
-  { ...fields, perspective: Schema.String },
+  { ...fields, perspective: Schema.String }
 ) {}
 
 export class OmniFocusPerspectiveUnsupported extends Schema.TaggedError<OmniFocusPerspectiveUnsupported>()(
   'OmniFocusPerspectiveUnsupported',
-  { ...fields, perspective: Schema.String, reason: Schema.String },
+  { ...fields, perspective: Schema.String, reason: Schema.String }
 ) {}
 
 // The rest are reported by the OmniJS scripts themselves, which only send a message.
 
 export class OmniFocusTaskNotFound extends Schema.TaggedError<OmniFocusTaskNotFound>()(
   'OmniFocusTaskNotFound',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusTagNotFound extends Schema.TaggedError<OmniFocusTagNotFound>()(
   'OmniFocusTagNotFound',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusTagAmbiguous extends Schema.TaggedError<OmniFocusTagAmbiguous>()(
   'OmniFocusTagAmbiguous',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusProjectNotFound extends Schema.TaggedError<OmniFocusProjectNotFound>()(
   'OmniFocusProjectNotFound',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusProjectAmbiguous extends Schema.TaggedError<OmniFocusProjectAmbiguous>()(
   'OmniFocusProjectAmbiguous',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusProjectClosed extends Schema.TaggedError<OmniFocusProjectClosed>()(
   'OmniFocusProjectClosed',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusTaskIsProject extends Schema.TaggedError<OmniFocusTaskIsProject>()(
   'OmniFocusTaskIsProject',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusRepeatInvalid extends Schema.TaggedError<OmniFocusRepeatInvalid>()(
   'OmniFocusRepeatInvalid',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusNotRepeating extends Schema.TaggedError<OmniFocusNotRepeating>()(
   'OmniFocusNotRepeating',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusUpdateConflict extends Schema.TaggedError<OmniFocusUpdateConflict>()(
   'OmniFocusUpdateConflict',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusOccurrenceMoved extends Schema.TaggedError<OmniFocusOccurrenceMoved>()(
   'OmniFocusOccurrenceMoved',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusOccurrenceRequired extends Schema.TaggedError<OmniFocusOccurrenceRequired>()(
   'OmniFocusOccurrenceRequired',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusTasksOverlap extends Schema.TaggedError<OmniFocusTasksOverlap>()(
   'OmniFocusTasksOverlap',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusFolderNotFound extends Schema.TaggedError<OmniFocusFolderNotFound>()(
   'OmniFocusFolderNotFound',
-  fields,
+  fields
 ) {}
 
 export class OmniFocusFolderAmbiguous extends Schema.TaggedError<OmniFocusFolderAmbiguous>()(
   'OmniFocusFolderAmbiguous',
-  fields,
+  fields
 ) {}
 
 export type OmniFocusScriptError =

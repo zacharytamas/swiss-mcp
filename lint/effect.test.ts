@@ -1,7 +1,20 @@
 import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import path from 'node:path'
+import { Schema } from 'effect'
+
+// The fields of oxlint's --format=json report read here.
+const Report = Schema.Struct({
+  diagnostics: Schema.Array(
+    Schema.Struct({
+      code: Schema.String,
+      labels: Schema.Array(
+        Schema.Struct({ span: Schema.Struct({ line: Schema.Number }) })
+      ),
+    })
+  ),
+})
 
 const source = `import { Effect } from 'effect'
 export const plain = (n: number) => Effect.gen(function* () { return n })
@@ -21,28 +34,25 @@ export const pipedSync = () => Effect.gen(function* () { return 1 }).pipe(Effect
 `
 
 const flagged = () => {
-  const dir = mkdtempSync(join(tmpdir(), 'effect-'))
+  const dir = mkdtempSync(path.join(tmpdir(), 'effect-'))
   try {
-    writeFileSync(join(dir, 'module.ts'), source)
+    writeFileSync(path.join(dir, 'module.ts'), source)
     const { stdout } = Bun.spawnSync(
       [
-        join(import.meta.dir, '../node_modules/.bin/oxlint'),
+        path.join(import.meta.dir, '../node_modules/.bin/oxlint'),
         '--format=json',
-        join(dir, 'module.ts'),
+        path.join(dir, 'module.ts'),
       ],
-      // From the repo root, as bun run check runs it, so oxlint finds .oxlintrc.json and oxlint-tsgolint.
-      { cwd: join(import.meta.dir, '..') },
+      // From the repo root, as bun run check runs it, so oxlint finds oxlint.config.ts and oxlint-tsgolint.
+      { cwd: path.join(import.meta.dir, '..') }
     )
-    const report = JSON.parse(stdout.toString()) as {
-      diagnostics: Array<{
-        code: string
-        labels: Array<{ span: { line: number } }>
-      }>
-    }
+    const report = Schema.decodeUnknownSync(Report)(
+      JSON.parse(stdout.toString())
+    )
     return report.diagnostics
       .filter((d) => d.code === 'effect(no-gen-wrapper)')
       .map((d) => d.labels[0]?.span.line ?? 0)
-      .sort((a, b) => a - b)
+      .toSorted((a, b) => a - b)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

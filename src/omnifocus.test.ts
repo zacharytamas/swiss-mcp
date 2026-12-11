@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { chmod, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import path from 'node:path'
 import { Script } from 'node:vm'
 import {
   Cause,
@@ -14,7 +14,7 @@ import {
   Stream,
 } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
-import { requestOnce } from '../scripts/mcp-client.ts'
+import { failureOf, requestOnce } from '../scripts/mcp-client.ts'
 import { OmniFocusTimedOut } from './omnifocus-errors.ts'
 import {
   JXA,
@@ -27,7 +27,7 @@ const bytes = (value: string) => Stream.succeed(new TextEncoder().encode(value))
 
 const handle = (
   stdout: string,
-  exitCode: Effect.Effect<ChildProcessSpawner.ExitCode>,
+  exitCode: Effect.Effect<ChildProcessSpawner.ExitCode>
 ) =>
   ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
@@ -46,28 +46,29 @@ const handle = (
 // Every run echoes its source back as a JSON string after a short wait, recording what it was given and how many
 // runs overlapped.
 const slowEcho = () => {
-  const spawned: Array<{ args: ReadonlyArray<string>; stdin: unknown }> = []
+  const spawned: { args: readonly string[]; stdin: unknown }[] = []
   let running = 0
   let mostAtOnce = 0
   const layer = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(
     ChildProcessSpawner.make((command) =>
-      Effect.gen(function* () {
-        if (!ChildProcess.isStandardCommand(command))
+      Effect.gen(function* spawn() {
+        if (!ChildProcess.isStandardCommand(command)) {
           return yield* Effect.die('piped command')
+        }
         spawned.push({ args: command.args, stdin: command.options.stdin })
-        running++
+        running += 1
         mostAtOnce = Math.max(mostAtOnce, running)
         const done = Effect.sleep('20 millis').pipe(
           Effect.andThen(
             Effect.sync(() => {
-              running--
+              running -= 1
               return ChildProcessSpawner.ExitCode(0)
-            }),
-          ),
+            })
+          )
         )
         return handle(JSON.stringify(command.args.at(-1)), done)
-      }),
-    ),
+      })
+    )
   )
   return { spawned, mostAtOnce: () => mostAtOnce, layer }
 }
@@ -77,29 +78,29 @@ const hanging = () => {
   let killed = false
   const layer = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(
     ChildProcessSpawner.make(() =>
-      Effect.gen(function* () {
+      Effect.gen(function* spawn() {
         const done = yield* Deferred.make<number>()
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             killed = true
-          }).pipe(Effect.andThen(Deferred.succeed(done, 143))),
+          }).pipe(Effect.andThen(Deferred.succeed(done, 143)))
         )
         return handle(
           '',
-          Effect.map(Deferred.await(done), ChildProcessSpawner.ExitCode),
+          Effect.map(Deferred.await(done), ChildProcessSpawner.ExitCode)
         )
-      }),
-    ),
+      })
+    )
   )
   return { killed: () => killed, layer }
 }
 
-const runWith = <A, E>(
+const runWith = async <A, E>(
   layer: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>,
-  effect: Effect.Effect<A, E, OmniFocus>,
+  effect: Effect.Effect<A, E, OmniFocus>
 ) =>
-  Effect.runPromiseExit(
-    effect.pipe(Effect.provide(OmniFocus.layer.pipe(Layer.provide(layer)))),
+  await Effect.runPromiseExit(
+    effect.pipe(Effect.provide(OmniFocus.layer.pipe(Layer.provide(layer))))
   )
 
 describe('OmniFocus.evaluate', () => {
@@ -108,9 +109,7 @@ describe('OmniFocus.evaluate', () => {
 
     const exit = await runWith(
       cli.layer,
-      Effect.flatMap(OmniFocus, (of) =>
-        of.evaluate('echo', 'say "hi"\n', Schema.String),
-      ),
+      OmniFocus.use((of) => of.evaluate('echo', 'say "hi"\n', Schema.String))
     )
 
     expect(exit).toEqual(Exit.succeed('say "hi"\n'))
@@ -127,13 +126,13 @@ describe('OmniFocus.evaluate', () => {
 
     const exit = await runWith(
       cli.layer,
-      Effect.flatMap(OmniFocus, (of) =>
+      OmniFocus.use((of) =>
         Effect.forEach(
           ['a', 'b', 'c'],
           (s) => of.evaluate('echo', s, Schema.String),
-          { concurrency: 'unbounded' },
-        ),
-      ),
+          { concurrency: 'unbounded' }
+        )
+      )
     )
 
     expect(exit).toEqual(Exit.succeed(['a', 'b', 'c']))
@@ -145,9 +144,9 @@ describe('OmniFocus.evaluate', () => {
 
     const exit = await runWith(
       cli.layer,
-      Effect.flatMap(OmniFocus, (of) =>
-        of.evaluate('snapshot', 'x', Schema.String, '20 millis'),
-      ),
+      OmniFocus.use((of) =>
+        of.evaluate('snapshot', 'x', Schema.String, '20 millis')
+      )
     )
 
     expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toEqual(
@@ -155,7 +154,7 @@ describe('OmniFocus.evaluate', () => {
         timeoutMs: 20,
         message:
           'OmniFocus snapshot timed out after 20 ms. It may still have run, so do not retry blindly. A pending macOS Automation permission prompt is the usual cause.',
-      }),
+      })
     )
     expect(cli.killed()).toBe(true)
   })
@@ -165,7 +164,7 @@ describe('completion followup failure boundary', () => {
   test.each(['defect', 'interruption'])(
     'does not turn a read %s into successful completion output',
     async (kind) => {
-      const operations: Array<string> = []
+      const operations: string[] = []
       const receipt = { results: [] }
       const native = Layer.succeed(OmniFocus)({
         evaluate: (operation, _source, output) => {
@@ -180,17 +179,15 @@ describe('completion followup failure boundary', () => {
       })
       const exit = await Effect.runPromiseExit(
         Effect.scoped(
-          Effect.gen(function* () {
+          Effect.gen(function* exit() {
             const toolkit = yield* OmniFocusToolkit
             const stream = yield* toolkit.handle('omnifocus_complete_tasks', {
               tasks: [{ id: 't1' }],
               returnList: { type: 'tag', selector: 'Home' },
             })
             return yield* Stream.runCollect(stream)
-          }),
-        ).pipe(
-          Effect.provide(OmniFocusToolkitLive.pipe(Layer.provide(native))),
-        ),
+          })
+        ).pipe(Effect.provide(OmniFocusToolkitLive.pipe(Layer.provide(native))))
       )
       expect(operations).toEqual(['complete tasks', 'find tasks'])
       expect(Exit.isFailure(exit)).toBe(true)
@@ -198,10 +195,10 @@ describe('completion followup failure boundary', () => {
         expect(
           kind === 'defect'
             ? Cause.hasDies(exit.cause)
-            : Cause.hasInterrupts(exit.cause),
+            : Cause.hasInterrupts(exit.cause)
         ).toBe(true)
       }
-    },
+    }
   )
 })
 
@@ -210,9 +207,9 @@ let dir = ''
 // A stand-in for /usr/bin/osascript: records its flags, the JXA and the OmniJS source it was given, then answers with
 // $dir/reply on stdout, $dir/stderr on stderr and the exit code in $dir/exit.
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'swiss-fake-osascript-'))
+  dir = await mkdtemp(path.join(tmpdir(), 'swiss-fake-osascript-'))
   await Bun.write(
-    join(dir, 'osascript'),
+    path.join(dir, 'osascript'),
     `#!/bin/sh
 printf '%s ' "$1" "$2" "$3" > "${dir}/flags"
 printf '%s' "$4" > "${dir}/jxa"
@@ -230,13 +227,20 @@ fi
 cat "${dir}/stderr" >&2
 cat "${dir}/reply"
 exit "$(cat "${dir}/exit")"
-`,
+`
   )
-  await chmod(join(dir, 'osascript'), 0o755)
+  await chmod(path.join(dir, 'osascript'), 0o755)
 })
-afterAll(() => rm(dir, { recursive: true, force: true }))
+afterAll(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
 
-type Answer = { reply?: string; stderr?: string; exit?: number; delay?: number }
+interface Answer {
+  reply?: string
+  stderr?: string
+  exit?: number
+  delay?: number
+}
 
 const request = async (
   method: string,
@@ -246,55 +250,64 @@ const request = async (
     stderr = '',
     exit = 0,
     answers = [],
-  }: Answer & { answers?: ReadonlyArray<Answer> } = {},
+  }: Answer & { answers?: readonly Answer[] } = {}
 ) => {
-  await Bun.write(join(dir, 'count'), '0')
-  for (const entry of new Bun.Glob(
-    '{answer,delay,stderr,exit,source}-*',
-  ).scanSync(dir)) {
-    await rm(join(dir, entry))
-  }
-  for (const [i, answer] of answers.entries()) {
-    await Bun.write(join(dir, `answer-${i + 1}`), answer.reply ?? '{}')
-    await Bun.write(join(dir, `stderr-${i + 1}`), answer.stderr ?? '')
-    await Bun.write(join(dir, `exit-${i + 1}`), String(answer.exit ?? 0))
-    await Bun.write(join(dir, `delay-${i + 1}`), String(answer.delay ?? 0))
-  }
-  await Bun.write(join(dir, 'reply'), reply)
-  await Bun.write(join(dir, 'stderr'), stderr)
-  await Bun.write(join(dir, 'exit'), String(exit))
-  await rm(join(dir, 'source.js'), { force: true })
-  return requestOnce(method, params, {
+  await Bun.write(path.join(dir, 'count'), '0')
+  await Promise.all(
+    [...new Bun.Glob('{answer,delay,stderr,exit,source}-*').scanSync(dir)].map(
+      async (entry) => {
+        await rm(path.join(dir, entry))
+      }
+    )
+  )
+  await Promise.all(
+    answers.flatMap((answer, i) => [
+      Bun.write(path.join(dir, `answer-${i + 1}`), answer.reply ?? '{}'),
+      Bun.write(path.join(dir, `stderr-${i + 1}`), answer.stderr ?? ''),
+      Bun.write(path.join(dir, `exit-${i + 1}`), String(answer.exit ?? 0)),
+      Bun.write(path.join(dir, `delay-${i + 1}`), String(answer.delay ?? 0)),
+    ])
+  )
+  await Bun.write(path.join(dir, 'reply'), reply)
+  await Bun.write(path.join(dir, 'stderr'), stderr)
+  await Bun.write(path.join(dir, 'exit'), String(exit))
+  await rm(path.join(dir, 'source.js'), { force: true })
+  return await requestOnce(method, params, {
     protocolVersion: '2025-11-25',
-    env: { ...process.env, SWISS_OSASCRIPT_BIN: join(dir, 'osascript') },
+    env: { ...process.env, SWISS_OSASCRIPT_BIN: path.join(dir, 'osascript') },
   })
 }
 
-const callTool = (
+const callTool = async (
   name: string,
   args: object,
-  answer: Answer & { answers?: ReadonlyArray<Answer> } = {},
-) => request('tools/call', { name, arguments: args }, answer)
+  answer: Answer & { answers?: readonly Answer[] } = {}
+) => await request('tools/call', { name, arguments: args }, answer)
 
 // The OmniJS program OmniFocus would have run, and the arguments it carries on its second-to-last line.
 const sent = async () => {
-  const source = await Bun.file(join(dir, 'source.js')).text()
-  return { source, args: JSON.parse(source.split('\n').at(-2) ?? '') }
+  const source = await Bun.file(path.join(dir, 'source.js')).text()
+  const args: unknown = JSON.parse(source.split('\n').at(-2) ?? '')
+  return { source, args }
 }
 
 const invocations = async () => {
-  const count = Number(await Bun.file(join(dir, 'count')).text())
-  return Promise.all(
+  const count = Number(await Bun.file(path.join(dir, 'count')).text())
+  return await Promise.all(
     Array.from({ length: count }, async (_, i) => {
-      const source = await Bun.file(join(dir, `source-${i + 1}.js`)).text()
-      return { source, args: JSON.parse(source.split('\n').at(-2) ?? '') }
-    }),
+      const source = await Bun.file(path.join(dir, `source-${i + 1}.js`)).text()
+      const args: unknown = JSON.parse(source.split('\n').at(-2) ?? '')
+      return { source, args }
+    })
   )
 }
 
+// bun-types types asymmetric matchers as `any`; held as unknown they do not trip the unsafe-any lint rules.
+const anyString: unknown = expect.any(String)
+
 const failure = (reply: Awaited<ReturnType<typeof callTool>>) => {
-  expect(reply.result.isError).toBe(true)
-  return JSON.parse(reply.result.content[0].text)
+  expect(reply.result?.isError).toBe(true)
+  return failureOf(reply.result)
 }
 
 const task = (id: string, name: string, status: string, tags: string[]) => ({
@@ -349,24 +362,31 @@ const SNAPSHOT = JSON.stringify({
 
 const strange = `Call "Dad" about Zoë's \\ backslash\nsecond line 🎉`
 
+const scheduled = (id: string, predecessorIds: string[]) => ({
+  id,
+  name: id,
+  kind: 'action',
+  estimatedMinutes: null,
+  effectiveDeferDate: '2026-11-02T06:00:00.000Z',
+  effectiveDueDate: null,
+  predecessorIds,
+  availability: { blocked: false, reasons: [] },
+})
+
 describe('OmniFocus tools over MCP', () => {
   test('tools/list marks what each tool does and tells clients the local date format', async () => {
     const reply = await request('tools/list', {})
-    const tools: Array<{
-      name: string
-      annotations: { readOnlyHint: boolean; destructiveHint: boolean }
-      inputSchema: object
-    }> = reply.result.tools.filter((t: { name: string }) =>
-      t.name.startsWith('omnifocus_'),
+    const tools = (reply.result?.tools ?? []).filter((t) =>
+      t.name.startsWith('omnifocus_')
     )
 
     expect(
       tools.map((t) => [
         t.name,
-        t.annotations.readOnlyHint,
-        t.annotations.destructiveHint,
+        t.annotations?.readOnlyHint,
+        t.annotations?.destructiveHint,
         JSON.stringify(t.inputSchema).includes('YYYY-MM-DD HH:mm'),
-      ]),
+      ])
     ).toEqual([
       ['omnifocus_list_perspectives', true, false, false],
       ['omnifocus_perspective_tasks', true, false, false],
@@ -387,10 +407,10 @@ describe('OmniFocus tools over MCP', () => {
     const reply = await callTool(
       'omnifocus_list_perspectives',
       {},
-      { reply: JSON.stringify({ tags: TAG_TREE, perspectives: PERSPECTIVES }) },
+      { reply: JSON.stringify({ tags: TAG_TREE, perspectives: PERSPECTIVES }) }
     )
 
-    expect(reply.result.structuredContent).toEqual({
+    expect(reply.result?.structuredContent).toEqual({
       perspectives: [
         { id: 'p1', name: 'Morning', supported: true },
         { id: 'p2', name: 'Home', supported: true },
@@ -411,19 +431,19 @@ describe('OmniFocus tools over MCP', () => {
     const morning = await callTool(
       'omnifocus_perspective_tasks',
       { perspective: 'Morning' },
-      { reply: SNAPSHOT },
+      { reply: SNAPSHOT }
     )
     const home = await callTool(
       'omnifocus_perspective_tasks',
       { perspective: 'Home' },
-      { reply: SNAPSHOT },
+      { reply: SNAPSHOT }
     )
 
-    expect(morning.result.structuredContent).toEqual({
+    expect(morning.result?.structuredContent).toEqual({
       perspective: 'Morning',
       tasks: [MORNING_TASK],
     })
-    expect(home.result.structuredContent.tasks).toEqual(HOME_TASKS)
+    expect(home.result?.structuredContent?.tasks).toEqual(HOME_TASKS)
   })
 
   test.each([
@@ -442,7 +462,7 @@ describe('OmniFocus tools over MCP', () => {
     const reply = await callTool(
       'omnifocus_perspective_tasks',
       { perspective: name },
-      { reply: SNAPSHOT },
+      { reply: SNAPSHOT }
     )
 
     const { error: tag, message: text } = failure(reply)
@@ -454,31 +474,22 @@ describe('OmniFocus tools over MCP', () => {
     const reply = await callTool(
       'omnifocus_find_tasks',
       { text: 'ella', tag: 'Slot', project: null },
-      { reply: JSON.stringify({ tasks: [MORNING_TASK], omitted: 0 }) },
+      { reply: JSON.stringify({ tasks: [MORNING_TASK], omitted: 0 }) }
     )
 
-    expect((await sent()).args).toEqual({
+    const { args } = await sent()
+    expect(args).toEqual({
       text: 'ella',
       tag: 'Slot',
       limit: 100,
     })
-    expect(reply.result.structuredContent).toEqual({
+    expect(reply.result?.structuredContent).toEqual({
       tasks: [MORNING_TASK],
       omitted: 0,
     })
   })
 
   test('omnifocus_schedule_snapshot sends what to track and returns the snapshot OmniFocus answered', async () => {
-    const scheduled = (id: string, predecessorIds: Array<string>) => ({
-      id,
-      name: id,
-      kind: 'action',
-      estimatedMinutes: null,
-      effectiveDeferDate: '2026-11-02T06:00:00.000Z',
-      effectiveDueDate: null,
-      predecessorIds,
-      availability: { blocked: false, reasons: [] },
-    })
     const snapshot = {
       tasks: [scheduled('t1', []), scheduled('t2', ['t1'])],
       tracked: [],
@@ -487,10 +498,11 @@ describe('OmniFocus tools over MCP', () => {
     const all = await callTool(
       'omnifocus_schedule_snapshot',
       {},
-      { reply: JSON.stringify(snapshot) },
+      { reply: JSON.stringify(snapshot) }
     )
-    expect((await sent()).args).toEqual({})
-    expect(all.result.structuredContent).toEqual(snapshot)
+    const { args: plainArgs } = await sent()
+    expect(plainArgs).toEqual({})
+    expect(all.result?.structuredContent).toEqual(snapshot)
 
     const tracked = [
       { id: 't1', status: 'open' },
@@ -499,10 +511,11 @@ describe('OmniFocus tools over MCP', () => {
     const withTracked = await callTool(
       'omnifocus_schedule_snapshot',
       { trackedTaskIds: ['t1', 'gone'] },
-      { reply: JSON.stringify({ ...snapshot, tracked }) },
+      { reply: JSON.stringify({ ...snapshot, tracked }) }
     )
-    expect((await sent()).args).toEqual({ trackedTaskIds: ['t1', 'gone'] })
-    expect(withTracked.result.structuredContent).toEqual({
+    const { args: trackedArgs } = await sent()
+    expect(trackedArgs).toEqual({ trackedTaskIds: ['t1', 'gone'] })
+    expect(withTracked.result?.structuredContent).toEqual({
       ...snapshot,
       tracked,
     })
@@ -512,16 +525,16 @@ describe('OmniFocus tools over MCP', () => {
     const empty = await callTool(
       'omnifocus_schedule_snapshot',
       {},
-      { reply: JSON.stringify({ tasks: [], tracked: [] }) },
+      { reply: JSON.stringify({ tasks: [], tracked: [] }) }
     )
     const failed = await callTool(
       'omnifocus_schedule_snapshot',
       {},
-      { stderr: 'Error: OmniFocus gave no sequential flag', exit: 1 },
+      { stderr: 'Error: OmniFocus gave no sequential flag', exit: 1 }
     )
 
-    expect(empty.result.isError).toBe(false)
-    expect(empty.result.structuredContent).toEqual({ tasks: [], tracked: [] })
+    expect(empty.result?.isError).toBe(false)
+    expect(empty.result?.structuredContent).toEqual({ tasks: [], tracked: [] })
     expect(failure(failed).error).toBe('OmniFocusFailed')
   })
 
@@ -545,11 +558,11 @@ describe('OmniFocus tools over MCP', () => {
       const reply = await callTool(
         'omnifocus_schedule_snapshot',
         {},
-        { reply: JSON.stringify({ tasks, tracked: [] }) },
+        { reply: JSON.stringify({ tasks, tracked: [] }) }
       )
 
       expect(failure(reply).error).toBe('OmniFocusOutputInvalid')
-    },
+    }
   )
 
   test('omnifocus_list_projects returns the projects OmniFocus listed', async () => {
@@ -566,10 +579,10 @@ describe('OmniFocus tools over MCP', () => {
     const reply = await callTool(
       'omnifocus_list_projects',
       {},
-      { reply: JSON.stringify({ projects }) },
+      { reply: JSON.stringify({ projects }) }
     )
 
-    expect(reply.result.structuredContent).toEqual({ projects })
+    expect(reply.result?.structuredContent).toEqual({ projects })
   })
 
   test('omnifocus_create_tag and omnifocus_create_project send what to make and say whether they made it', async () => {
@@ -577,19 +590,21 @@ describe('OmniFocus tools over MCP', () => {
     const madeTag = await callTool(
       'omnifocus_create_tag',
       { name: 'Run', parent: 'Slot' },
-      { reply: JSON.stringify({ tag, created: true }) },
+      { reply: JSON.stringify({ tag, created: true }) }
     )
-    expect((await sent()).args).toEqual({ name: 'Run', parent: 'Slot' })
-    expect(madeTag.result.structuredContent).toEqual({ tag, created: true })
+    const { args: tagArgs } = await sent()
+    expect(tagArgs).toEqual({ name: 'Run', parent: 'Slot' })
+    expect(madeTag.result?.structuredContent).toEqual({ tag, created: true })
 
     const project = { id: 'p9', name: 'Run', path: 'Run', status: 'Active' }
     const madeProject = await callTool(
       'omnifocus_create_project',
       { name: 'Run', folder: null, note: 'n' },
-      { reply: JSON.stringify({ project, created: false }) },
+      { reply: JSON.stringify({ project, created: false }) }
     )
-    expect((await sent()).args).toEqual({ name: 'Run', note: 'n' })
-    expect(madeProject.result.structuredContent).toEqual({
+    const { args: projectArgs } = await sent()
+    expect(projectArgs).toEqual({ name: 'Run', note: 'n' })
+    expect(madeProject.result?.structuredContent).toEqual({
       project,
       created: false,
     })
@@ -613,9 +628,11 @@ describe('OmniFocus tools over MCP', () => {
     const { source, args: received } = await sent()
     expect(received).toEqual(args)
     expect(() => new Script(source)).not.toThrow()
-    expect(await Bun.file(join(dir, 'flags')).text()).toBe('-l JavaScript -e ')
-    expect(await Bun.file(join(dir, 'jxa')).text()).toBe(JXA)
-    expect(reply.result.structuredContent).toEqual({ task: created })
+    expect(await Bun.file(path.join(dir, 'flags')).text()).toBe(
+      '-l JavaScript -e '
+    )
+    expect(await Bun.file(path.join(dir, 'jxa')).text()).toBe(JXA)
+    expect(reply.result?.structuredContent).toEqual({ task: created })
   })
 
   test('omnifocus_update_task sends what to clear by name and leaves out what to keep', async () => {
@@ -626,10 +643,11 @@ describe('OmniFocus tools over MCP', () => {
         clear: ['deferDate', 'project'],
         repeat: { catchUp: true },
       },
-      { reply: JSON.stringify({ task: MORNING_TASK }) },
+      { reply: JSON.stringify({ task: MORNING_TASK }) }
     )
 
-    expect((await sent()).args).toEqual({
+    const { args } = await sent()
+    expect(args).toEqual({
       id: 't1',
       clear: ['deferDate', 'project'],
       repeat: { catchUp: true },
@@ -650,11 +668,12 @@ describe('OmniFocus tools over MCP', () => {
         repeat: { rule: null, schedule: null, anchor: null, catchUp: true },
         clear: null,
       },
-      { reply: JSON.stringify({ task: MORNING_TASK }) },
+      { reply: JSON.stringify({ task: MORNING_TASK }) }
     )
 
-    expect(reply.result.isError).toBe(false)
-    expect((await sent()).args).toEqual({
+    expect(reply.result?.isError).toBe(false)
+    const { args } = await sent()
+    expect(args).toEqual({
       id: 't1',
       note: 'kept',
       repeat: { catchUp: true },
@@ -673,11 +692,12 @@ describe('OmniFocus tools over MCP', () => {
           { id: 't3' },
         ],
       },
-      { reply: JSON.stringify({ results: [result] }) },
+      { reply: JSON.stringify({ results: [result] }) }
     )
 
-    expect(reply.result.structuredContent).toEqual({ results: [result] })
-    expect((await sent()).args).toEqual({
+    expect(reply.result?.structuredContent).toEqual({ results: [result] })
+    const { args } = await sent()
+    expect(args).toEqual({
       tasks: [
         { id: 't1', deferDate: null },
         { id: 't2', deferDate: '2026-10-27 06:00', skip: true },
@@ -698,14 +718,13 @@ describe('OmniFocus tools over MCP', () => {
           tasks: [{ id: 't1' }],
           ...(returnList === undefined ? {} : { returnList }),
         },
-        { reply: JSON.stringify(receipt) },
+        { reply: JSON.stringify(receipt) }
       )
-      expect(reply.result.isError).toBe(false)
-      expect(reply.result.structuredContent).toEqual(receipt)
-      expect((await invocations()).map((i) => i.args)).toEqual([
-        { tasks: [{ id: 't1' }] },
-      ])
-    },
+      expect(reply.result?.isError).toBe(false)
+      expect(reply.result?.structuredContent).toEqual(receipt)
+      const calls = await invocations()
+      expect(calls.map((i) => i.args)).toEqual([{ tasks: [{ id: 't1' }] }])
+    }
   )
 
   test.each(['perspective', 'project', 'tag'])(
@@ -734,10 +753,10 @@ describe('OmniFocus tools over MCP', () => {
                   : JSON.stringify({ tasks: HOME_TASKS, omitted: 3 }),
             },
           ],
-        },
+        }
       )
-      expect(reply.result.isError).toBe(false)
-      expect(reply.result.structuredContent).toEqual({
+      expect(reply.result?.isError).toBe(false)
+      expect(reply.result?.structuredContent).toEqual({
         ...receipt,
         list: {
           kind: 'success',
@@ -751,17 +770,17 @@ describe('OmniFocus tools over MCP', () => {
       expect(calls[0]?.args).toEqual({ tasks: [{ id: 't1' }] })
       expect(calls[0]?.source).toContain('markComplete')
       expect(calls[1]?.args).toEqual(
-        type === 'perspective' ? {} : { [type]: strange, limit: 100 },
+        type === 'perspective' ? {} : { [type]: strange, limit: 100 }
       )
       expect(calls[1]?.source).not.toContain('markComplete')
-    },
+    }
   )
 
   test.each([0, 100, 101])(
     'a returned perspective caps %i tasks while standalone remains uncapped',
     async (count) => {
       const expected = Array.from({ length: count }, (_, i) =>
-        task(`fresh-${i}`, 'Fresh task', 'Available', ['Home']),
+        task(`fresh-${i}`, 'Fresh task', 'Available', ['Home'])
       )
       const tasks = expected.map((t) => ({
         ...t,
@@ -783,10 +802,10 @@ describe('OmniFocus tools over MCP', () => {
         { tasks: [{ id: 't1' }], returnList: source },
         {
           answers: [{ reply: JSON.stringify(receipt) }, { reply: snapshot }],
-        },
+        }
       )
-      expect(reply.result.isError).toBe(false)
-      expect(reply.result.structuredContent).toEqual({
+      expect(reply.result?.isError).toBe(false)
+      expect(reply.result?.structuredContent).toEqual({
         ...receipt,
         list: {
           kind: 'success',
@@ -799,14 +818,14 @@ describe('OmniFocus tools over MCP', () => {
       const standalone = await callTool(
         'omnifocus_perspective_tasks',
         { perspective: 'Home' },
-        { reply: snapshot },
+        { reply: snapshot }
       )
-      expect(standalone.result.structuredContent).toEqual({
+      expect(standalone.result?.structuredContent).toEqual({
         perspective: 'Home',
         tasks: expected,
       })
       expect(await invocations()).toHaveLength(1)
-    },
+    }
   )
 
   test.each(['project', 'tag'])(
@@ -824,15 +843,15 @@ describe('OmniFocus tools over MCP', () => {
             { reply: JSON.stringify(receipt) },
             { reply: JSON.stringify({ tasks: [], omitted: 0 }) },
           ],
-        },
+        }
       )
-      expect(reply.result.isError).toBe(false)
-      expect(reply.result.structuredContent).toEqual({
+      expect(reply.result?.isError).toBe(false)
+      expect(reply.result?.structuredContent).toEqual({
         ...receipt,
         list: { kind: 'success', source, tasks: [], omitted: 0 },
       })
       expect(await invocations()).toHaveLength(2)
-    },
+    }
   )
 
   test.each([
@@ -851,15 +870,15 @@ describe('OmniFocus tools over MCP', () => {
         { tasks: [{ id: 't1' }], returnList: source },
         {
           answers: [{ reply: JSON.stringify(receipt) }, { reply: SNAPSHOT }],
-        },
+        }
       )
-      expect(reply.result.isError).toBe(false)
-      expect(reply.result.structuredContent).toMatchObject({
+      expect(reply.result?.isError).toBe(false)
+      expect(reply.result?.structuredContent).toMatchObject({
         ...receipt,
-        list: { kind: 'failure', source, error, message: expect.any(String) },
+        list: { kind: 'failure', source, error, message: anyString },
       })
       expect(await invocations()).toHaveLength(2)
-    },
+    }
   )
 
   test.each([
@@ -899,15 +918,15 @@ describe('OmniFocus tools over MCP', () => {
         { tasks: [{ id: 't1' }], returnList: source },
         {
           answers: [{ reply: JSON.stringify(receipt) }, answer],
-        },
+        }
       )
-      expect(reply.result.isError).toBe(false)
-      expect(reply.result.structuredContent).toMatchObject({
+      expect(reply.result?.isError).toBe(false)
+      expect(reply.result?.structuredContent).toMatchObject({
         ...receipt,
-        list: { kind: 'failure', source, error, message: expect.any(String) },
+        list: { kind: 'failure', source, error, message: anyString },
       })
       expect(await invocations()).toHaveLength(2)
-    },
+    }
   )
 
   test('a returned-list timeout preserves the receipt without retrying completion', async () => {
@@ -920,20 +939,21 @@ describe('OmniFocus tools over MCP', () => {
       { tasks: [{ id: 't1' }], returnList: source },
       {
         answers: [{ reply: JSON.stringify(receipt) }, { delay: 35 }],
-      },
+      }
     )
-    expect(reply.result.isError).toBe(false)
-    expect(reply.result.structuredContent).toMatchObject({
+    const timedOut: unknown = expect.stringContaining('30000 ms')
+    expect(reply.result?.isError).toBe(false)
+    expect(reply.result?.structuredContent).toMatchObject({
       ...receipt,
       list: {
         kind: 'failure',
         source,
         error: 'OmniFocusTimedOut',
-        message: expect.stringContaining('30000 ms'),
+        message: timedOut,
       },
     })
     expect(await invocations()).toHaveLength(2)
-  }, 40000)
+  }, 40_000)
 
   test.each([
     {
@@ -955,22 +975,22 @@ describe('OmniFocus tools over MCP', () => {
           tasks: [{ id: 't1' }],
           returnList: { type: 'tag', selector: 'Home' },
         },
-        answer,
+        answer
       )
       expect(failure(reply).error).toBe(error)
       expect(await invocations()).toHaveLength(1)
-    },
+    }
   )
 
   test('a completion timeout stays top-level and does not read the requested list', async () => {
     const reply = await callTool(
       'omnifocus_complete_tasks',
       { tasks: [{ id: 't1' }], returnList: { type: 'tag', selector: 'Home' } },
-      { answers: [{ delay: 35 }] },
+      { answers: [{ delay: 35 }] }
     )
     expect(failure(reply).error).toBe('OmniFocusTimedOut')
     expect(await invocations()).toHaveLength(1)
-  }, 40000)
+  }, 40_000)
 
   test.each([
     {},
@@ -987,16 +1007,16 @@ describe('OmniFocus tools over MCP', () => {
         tasks: [{ id: 't1' }],
         returnList,
       })
-      expect(reply.error ?? reply.result.isError).toBeTruthy()
+      expect(reply.error ?? reply.result?.isError).toBeTruthy()
       expect(await invocations()).toHaveLength(0)
-    },
+    }
   )
 
   test('a complete with no tasks is rejected before OmniFocus is called', async () => {
     const reply = await callTool('omnifocus_complete_tasks', { tasks: [] })
 
-    expect(reply.error ?? reply.result.isError).toBeTruthy()
-    expect(await Bun.file(join(dir, 'source.js')).exists()).toBe(false)
+    expect(reply.error ?? reply.result?.isError).toBeTruthy()
+    expect(await Bun.file(path.join(dir, 'source.js')).exists()).toBe(false)
   })
 
   test('a drop sends the ids as given and returns what OmniFocus stored', async () => {
@@ -1005,18 +1025,19 @@ describe('OmniFocus tools over MCP', () => {
     const reply = await callTool(
       'omnifocus_drop_tasks',
       { ids: ['t3', 't2'] },
-      { reply: JSON.stringify({ tasks: dropped }) },
+      { reply: JSON.stringify({ tasks: dropped }) }
     )
 
-    expect((await sent()).args).toEqual({ ids: ['t3', 't2'] })
-    expect(reply.result.structuredContent).toEqual({ tasks: dropped })
+    const { args } = await sent()
+    expect(args).toEqual({ ids: ['t3', 't2'] })
+    expect(reply.result?.structuredContent).toEqual({ tasks: dropped })
   })
 
   test('a drop with no ids is rejected before OmniFocus is called', async () => {
     const reply = await callTool('omnifocus_drop_tasks', { ids: [] })
 
-    expect(reply.error ?? reply.result.isError).toBeTruthy()
-    expect(await Bun.file(join(dir, 'source.js')).exists()).toBe(false)
+    expect(reply.error ?? reply.result?.isError).toBeTruthy()
+    expect(await Bun.file(path.join(dir, 'source.js')).exists()).toBe(false)
   })
 
   test("a script's refusal is a tool error with its tag and message", async () => {
@@ -1026,7 +1047,7 @@ describe('OmniFocus tools over MCP', () => {
     const reply = await callTool(
       'omnifocus_complete_tasks',
       { tasks: [{ id: 't1', deferDate: '2026-10-27 06:00' }] },
-      { reply: JSON.stringify({ _tag: 'OmniFocusOccurrenceMoved', message }) },
+      { reply: JSON.stringify({ _tag: 'OmniFocusOccurrenceMoved', message }) }
     )
 
     expect(failure(reply)).toEqual({
@@ -1043,7 +1064,7 @@ describe('OmniFocus tools over MCP', () => {
         stderr:
           'execution error: Not authorized to send Apple events to OmniFocus. (-1743)\n',
         exit: 1,
-      },
+      }
     )
 
     expect(failure(reply)).toEqual({
@@ -1078,7 +1099,7 @@ describe('OmniFocus tools over MCP', () => {
       const message: string =
         reply.error?.message ?? reply.result?.content?.[0]?.text ?? ''
       expect(message).toContain(expected)
-      expect(await Bun.file(join(dir, 'source.js')).exists()).toBe(false)
-    },
+      expect(await Bun.file(path.join(dir, 'source.js')).exists()).toBe(false)
+    }
   )
 })

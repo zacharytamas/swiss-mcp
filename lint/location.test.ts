@@ -1,7 +1,20 @@
 import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import path from 'node:path'
+import { Schema } from 'effect'
+
+// The fields of oxlint's --format=json report read here.
+const Report = Schema.Struct({
+  diagnostics: Schema.Array(
+    Schema.Struct({
+      code: Schema.String,
+      labels: Schema.Array(
+        Schema.Struct({ span: Schema.Struct({ line: Schema.Number }) })
+      ),
+    })
+  ),
+})
 
 const source = `import { Data, Schema } from 'effect'
 export const A = Schema.Struct({ a: Schema.String })
@@ -29,32 +42,29 @@ export const makeArray = Schema.Array<typeof Schema.String>
 `
 
 const flagged = (file: string) => {
-  const dir = mkdtempSync(join(tmpdir(), 'location-'))
+  const dir = mkdtempSync(path.join(tmpdir(), 'location-'))
   try {
-    writeFileSync(join(dir, file), source)
+    writeFileSync(path.join(dir, file), source)
     const { stdout, exitCode } = Bun.spawnSync(
       [
-        join(import.meta.dir, '../node_modules/.bin/oxlint'),
+        path.join(import.meta.dir, '../node_modules/.bin/oxlint'),
         '--format=json',
-        join(dir, file),
+        path.join(dir, file),
       ],
-      // From the repo root, as bun run check runs it, so oxlint finds .oxlintrc.json and oxlint-tsgolint.
-      { cwd: join(import.meta.dir, '..') },
+      // From the repo root, as bun run check runs it, so oxlint finds oxlint.config.ts and oxlint-tsgolint.
+      { cwd: path.join(import.meta.dir, '..') }
     )
-    const report = JSON.parse(stdout.toString()) as {
-      diagnostics: Array<{
-        code: string
-        labels: Array<{ span: { line: number } }>
-      }>
-    }
+    const report = Schema.decodeUnknownSync(Report)(
+      JSON.parse(stdout.toString())
+    )
     expect(exitCode).toBe(report.diagnostics.length > 0 ? 1 : 0)
     return report.diagnostics
       .filter((d) => d.code.startsWith('location('))
       .map(
         (d) =>
-          `${d.labels[0]?.span.line} ${d.code === 'location(schema-location)' ? 'schema' : 'error'}`,
+          `${d.labels[0]?.span.line} ${d.code === 'location(schema-location)' ? 'schema' : 'error'}`
       )
-      .sort()
+      .toSorted()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { requestOnce } from '../scripts/mcp-client.ts'
-import { parsePermalink } from './slack.ts'
+import { Schema } from 'effect'
+import { failureOf, requestOnce } from '../scripts/mcp-client.ts'
+import { SlackToolkit, parsePermalink } from './slack.ts'
 
 const ME = 'UME'
 const HOUR = 3600
 const now = Math.floor(Date.now() / 1000)
 const ts = (hoursAgo: number, n = 0) =>
-  `${now - hoursAgo * HOUR}.${String(100000 + n)}`
+  `${now - hoursAgo * HOUR}.${String(100_000 + n)}`
 
 // Mentions of me, by thread. Only `stillOpen` and `groupOnly` lack a later reply or reaction from me.
 const repliedRoot = ts(30, 1)
@@ -21,18 +22,18 @@ const earlyRoot = ts(41, 8)
 const floodedMention = ts(50, 9)
 // My activity: my message is reply 240 of a 250-message thread, past the 200-message activity cap.
 const longThread = ts(45, 10)
-const myLateReply = `${now - 44 * HOUR}.${String(500240)}`
+const myLateReply = `${now - 44 * HOUR}.${String(500_240)}`
 
 type Raw = Record<string, unknown>
 const reply = (root: string, i: number, user = 'UANN'): Raw => ({
-  ts: `${root.split('.')[0]}.${String(200000 + i)}`,
+  ts: `${root.split('.')[0]}.${String(200_000 + i)}`,
   thread_ts: root,
   user,
   text: `reply ${i}`,
 })
 const longReplies = (root: string, count: number, mineAt: number) =>
   Array.from({ length: count }, (_, i) =>
-    reply(root, i + 1, i + 1 === mineAt ? ME : 'UANN'),
+    reply(root, i + 1, i + 1 === mineAt ? ME : 'UANN')
   )
 const threads: Record<string, Raw[]> = {
   [repliedRoot]: [
@@ -79,7 +80,7 @@ const threads: Record<string, Raw[]> = {
             user: ME,
             text: 'I will ship it Friday',
           }
-        : reply(longThread, i + 1),
+        : reply(longThread, i + 1)
     ),
   ],
 }
@@ -100,7 +101,7 @@ const channels: Record<string, Raw[]> = {
   CFLOOD: [
     { ts: floodedMention, user: 'UANN', text: '<@UME> flooded' },
     ...Array.from({ length: 1100 }, (_, i) => ({
-      ts: `${now - 49 * HOUR}.${String(300000 + i)}`,
+      ts: `${now - 49 * HOUR}.${String(300_000 + i)}`,
       user: 'UBOB',
       text: `chatter ${i}`,
     })),
@@ -242,12 +243,12 @@ const channels: Record<string, Raw[]> = {
                 { type: 'text', text: 'Due ' },
                 {
                   type: 'date',
-                  timestamp: 1700000000,
+                  timestamp: 1_700_000_000,
                   format: '{date_short}',
                   fallback: 'Nov 14, 2023',
                 },
                 { type: 'text', text: ', starts ' },
-                { type: 'date', timestamp: 1700000000, format: '{time}' },
+                { type: 'date', timestamp: 1_700_000_000, format: '{time}' },
                 { type: 'text', text: ', ends ' },
                 { type: 'date', timestamp: 1e20, format: '{time}' },
                 { type: 'text', text: 'never' },
@@ -471,9 +472,9 @@ const channels: Record<string, Raw[]> = {
 }
 // 150 mentions from the last hour, newest first, then one from a day ago: more fresh ones than any limit.
 const busyOld = ts(24, 11)
-for (let i = 0; i < 150; i++) {
+for (let i = 0; i < 150; i += 1) {
   channels.CBUSY?.push({
-    ts: `${now - 60 - i}.${String(400000 + i)}`,
+    ts: `${now - 60 - i}.${String(400_000 + i)}`,
     user: 'UBOB',
     text: `Busy ${i}`,
   })
@@ -483,7 +484,7 @@ const match = (channel: string, m: Raw, thread?: string) => ({
   ts: m.ts,
   user: m.user,
   text: m.text,
-  permalink: `https://acme.slack.com/archives/${channel}/p${String(m.ts).replace('.', '')}${thread ? `?thread_ts=${thread}` : ''}`,
+  permalink: `https://acme.slack.com/archives/${channel}/p${String(m.ts).replace('.', '')}${thread === undefined ? '' : `?thread_ts=${thread}`}`,
   channel: { id: channel, name: channel.toLowerCase() },
 })
 const busyMatches = (channels.CBUSY ?? []).map((m) => match('CBUSY', m))
@@ -536,7 +537,9 @@ const page = (messages: Raw[], p: URLSearchParams, order: 'asc' | 'desc') => {
   const latest = Number(p.get('latest') ?? Number.POSITIVE_INFINITY)
   const inRange = messages
     .filter((m) => Number(m.ts) >= oldest && Number(m.ts) <= latest)
-    .sort((a, b) => (Number(a.ts) - Number(b.ts)) * (order === 'asc' ? 1 : -1))
+    .toSorted(
+      (a, b) => (Number(a.ts) - Number(b.ts)) * (order === 'asc' ? 1 : -1)
+    )
   const offset = Number(p.get('cursor') ?? 0)
   const limit = Number(p.get('limit') ?? 100)
   const next = offset + limit
@@ -612,41 +615,43 @@ const api: Record<string, (p: URLSearchParams) => Raw> = {
   'search.messages': (p) => {
     const q = String(p.get('query'))
     const cgen = channels.CGEN ?? []
-    const matches = q.startsWith('from:<@UME>')
-      ? [
+    // The matches for each query this fake answers, by how the query starts; the first prefix that fits wins.
+    const answers: [string, unknown[]][] = [
+      [
+        'from:<@UME>',
+        [
           match(
             'CBIG',
             { ts: myLateReply, user: ME, text: 'I will ship it Friday' },
-            longThread,
+            longThread
           ),
-        ]
-      : q.startsWith('<@UME>')
-        ? [
-            match('CGEN', threads[repliedRoot]?.[0] ?? {}, repliedRoot),
-            match('CGEN', cgen[1] ?? {}),
-            match('CGEN', cgen[2] ?? {}),
-          ]
-        : q.startsWith('<!subteam^SENG>')
-          ? [match('CGEN', cgen[3] ?? {})]
-          : q.startsWith('"Zach"')
-            ? [match('CGEN', cgen[0] ?? {})]
-            : q.startsWith('"Big"')
-              ? [
-                  match('CBIG', threads[buriedRoot]?.[0] ?? {}),
-                  match('CBIG', threads[earlyRoot]?.[0] ?? {}),
-                  match('CFLOOD', channels.CFLOOD?.[0] ?? {}),
-                ]
-              : q.startsWith('"Busy"')
-                ? busyMatches
-                : q.startsWith('"Dm only"')
-                  ? [dmMatch]
-                  : q.startsWith('"Ticket"')
-                    ? [integrationMatch]
-                    : q.startsWith('"Jira"')
-                      ? [attachmentMatch]
-                      : q.startsWith('"PROJ-2"')
-                        ? [structuredAttachmentMatch]
-                        : []
+        ],
+      ],
+      [
+        '<@UME>',
+        [
+          match('CGEN', threads[repliedRoot]?.[0] ?? {}, repliedRoot),
+          match('CGEN', cgen[1] ?? {}),
+          match('CGEN', cgen[2] ?? {}),
+        ],
+      ],
+      ['<!subteam^SENG>', [match('CGEN', cgen[3] ?? {})]],
+      ['"Zach"', [match('CGEN', cgen[0] ?? {})]],
+      [
+        '"Big"',
+        [
+          match('CBIG', threads[buriedRoot]?.[0] ?? {}),
+          match('CBIG', threads[earlyRoot]?.[0] ?? {}),
+          match('CFLOOD', channels.CFLOOD?.[0] ?? {}),
+        ],
+      ],
+      ['"Busy"', busyMatches],
+      ['"Dm only"', [dmMatch]],
+      ['"Ticket"', [integrationMatch]],
+      ['"Jira"', [attachmentMatch]],
+      ['"PROJ-2"', [structuredAttachmentMatch]],
+    ]
+    const matches = answers.find(([prefix]) => q.startsWith(prefix))?.[1] ?? []
     const count = Number(p.get('count') ?? 20)
     const start = (Number(p.get('page') ?? 1) - 1) * count
     return {
@@ -675,43 +680,46 @@ const api: Record<string, (p: URLSearchParams) => Raw> = {
   'reactions.remove': (p) => react(p, false),
   // Two pages; the first holds a file, which the tool leaves out. Without full=true, Slack may leave out reactions
   // other people left, and this fake leaves them all out.
-  'reactions.list': (p) =>
-    p.get('full') !== 'true'
-      ? {
-          items: [
-            {
-              type: 'message',
-              channel: 'CGEN',
-              message: {
-                ...reactedMessage,
-                reactions: [{ name: 'eyes', users: [ME], count: 2 }],
-              },
+  'reactions.list': (p) => {
+    if (p.get('full') !== 'true') {
+      return {
+        items: [
+          {
+            type: 'message',
+            channel: 'CGEN',
+            message: {
+              ...reactedMessage,
+              reactions: [{ name: 'eyes', users: [ME], count: 2 }],
             },
-          ],
-        }
-      : p.get('cursor') === 'page2'
-        ? {
-            items: [
-              { type: 'message', channel: 'CGEN', message: withReactions() },
-              {
-                type: 'message',
-                channel: 'CRAND',
-                message: {
-                  ts: '1700000000.000002',
-                  user: 'UANN',
-                  text: 'lunch?',
-                },
-              },
-            ],
-          }
-        : {
-            items: [
-              { type: 'file', file: { id: 'F1' } },
-              { type: 'message', channel: 'CGEN', message: withReactions() },
-              { type: 'message', channel: 'CGEN', message: withReactions() },
-            ],
-            response_metadata: { next_cursor: 'page2' },
           },
+        ],
+      }
+    }
+    if (p.get('cursor') === 'page2') {
+      return {
+        items: [
+          { type: 'message', channel: 'CGEN', message: withReactions() },
+          {
+            type: 'message',
+            channel: 'CRAND',
+            message: {
+              ts: '1700000000.000002',
+              user: 'UANN',
+              text: 'lunch?',
+            },
+          },
+        ],
+      }
+    }
+    return {
+      items: [
+        { type: 'file', file: { id: 'F1' } },
+        { type: 'message', channel: 'CGEN', message: withReactions() },
+        { type: 'message', channel: 'CGEN', message: withReactions() },
+      ],
+      response_metadata: { next_cursor: 'page2' },
+    }
+  },
 }
 
 beforeAll(() => {
@@ -730,33 +738,55 @@ beforeAll(() => {
       return Response.json(
         handler
           ? { ok: true, ...handler(params) }
-          : { ok: false, error: 'unknown_method' },
+          : { ok: false, error: 'unknown_method' }
       )
     },
   })
 })
-afterAll(() => server.stop(true))
+afterAll(async () => {
+  await server.stop(true)
+})
+
+type Output<N extends keyof typeof SlackToolkit.tools> =
+  (typeof SlackToolkit.tools)[N]['successSchema']['Type']
+
+// structuredContent, present only on success, checked against the output Schema the tool declares.
+const output = <N extends keyof typeof SlackToolkit.tools>(
+  name: N,
+  content: Record<string, unknown> | undefined
+): Output<N> | undefined => {
+  if (content !== undefined) {
+    Schema.asserts(SlackToolkit.tools[name].successSchema, content)
+  }
+  return content
+}
 
 // Calls one tool on src/main.ts against the fake Slack and returns its result.
-const callTool = async (
-  name: string,
+const callTool = async <N extends keyof typeof SlackToolkit.tools>(
+  name: N,
   args: object,
-  token: string | null = 'xoxp-test',
+  token: string | null = 'xoxp-test'
 ) => {
   // bun test loads the repo's .env into process.env; drop every Slack variable so the real token never reaches the
   // server under test, then set only what this call needs.
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('SLACK_')),
+    Object.entries(process.env).filter(([key]) => !key.startsWith('SLACK_'))
   )
-  env.SWISS_SLACK_API_URL = server.url.href.replace(/\/$/, '')
-  if (token !== null) env.SLACK_USER_TOKEN = token
-  const reply = await requestOnce(
+  env.SWISS_SLACK_API_URL = server.url.href.replace(/\/$/u, '')
+  if (token !== null) {
+    env.SLACK_USER_TOKEN = token
+  }
+  const { result, error } = await requestOnce(
     'tools/call',
     { name, arguments: args },
-    { env },
+    { env }
   )
   // 2025-06-18 answers invalid arguments with a JSON-RPC error instead of a result.
-  return reply.result ?? { error: reply.error }
+  return {
+    ...result,
+    structuredContent: output(name, result?.structuredContent),
+    error,
+  }
 }
 
 describe('slack_unanswered_mentions', () => {
@@ -768,17 +798,15 @@ describe('slack_unanswered_mentions', () => {
     })
 
     expect(result.isError).toBe(false)
-    const { unanswered, searchedFor, checked } = result.structuredContent
+    const content = result.structuredContent
     expect({
-      searchedFor,
-      checked,
-      unanswered: unanswered.map(
-        (u: { via: string[]; message: { ts: string; text: string } }) => ({
-          via: u.via,
-          ts: u.message.ts,
-          text: u.message.text,
-        }),
-      ),
+      searchedFor: content?.searchedFor,
+      checked: content?.checked,
+      unanswered: content?.unanswered.map((u) => ({
+        via: u.via,
+        ts: u.message.ts,
+        text: u.message.text,
+      })),
     }).toEqual({
       searchedFor: ['<@UME>', '<!subteam^SENG>', '"Zach"'],
       checked: 4,
@@ -796,12 +824,11 @@ describe('slack_unanswered_mentions', () => {
       names: ['Big'],
     })
 
-    const tsOf = (items: { message: { ts: string } }[]) =>
-      items.map((u) => u.message.ts)
+    const content = result.structuredContent
     expect({
-      unanswered: tsOf(result.structuredContent.unanswered),
-      undetermined: tsOf(result.structuredContent.undetermined),
-      notes: result.structuredContent.notes,
+      unanswered: content?.unanswered.map((u) => u.message.ts),
+      undetermined: content?.undetermined.map((u) => u.message.ts),
+      notes: content?.notes,
     }).toEqual({
       // The user-group search still runs; only the capped scans are under test here.
       unanswered: [groupOnly],
@@ -819,7 +846,7 @@ describe('slack_unanswered_mentions defaults', () => {
       since: '2000-01-01',
     })
 
-    expect(result.structuredContent.searchedFor).toEqual([
+    expect(result.structuredContent?.searchedFor).toEqual([
       '<@UME>',
       '<!subteam^SENG>',
       '"Zach"',
@@ -833,7 +860,7 @@ describe('slack_unanswered_mentions defaults', () => {
       const result = await callTool('slack_my_activity', { since })
 
       expect(JSON.stringify(result)).toContain(`${since} does not exist`)
-    },
+    }
   )
 })
 
@@ -843,35 +870,33 @@ test('slack_read_channel reports the reaction count Slack gives, not the length 
     limit: 10,
   })
 
-  const reacted = result.structuredContent.messages.find(
-    (m: { text: string }) => m.text === '@Zach Tamas fyi',
+  const found = result.structuredContent?.messages.find(
+    (m) => m.text === '@Zach Tamas fyi'
   )
-  expect(reacted.reactions).toEqual([{ name: 'eyes', count: 12, byMe: true }])
+  expect(found?.reactions).toEqual([{ name: 'eyes', count: 12, byMe: true }])
 })
 
 test('slack_read_channel names an integration post with a null user after its username', async () => {
   const result = await callTool('slack_read_channel', { channel: 'CBOT' })
 
-  expect(result.structuredContent.messages[0].author).toEqual({
+  expect(result.structuredContent?.messages[0]?.author).toEqual({
     id: '',
     name: 'pipedream',
   })
 })
 
-describe('messages whose content is outside text', () => {
-  const textAt = async (at: string) => {
-    const result = await callTool('slack_read_channel', {
-      channel: 'CBLOCKS',
-      limit: 200,
-    })
-    return result.structuredContent.messages.find(
-      (m: { ts: string }) => m.ts === at,
-    ).text
-  }
+const textAt = async (at: string) => {
+  const result = await callTool('slack_read_channel', {
+    channel: 'CBLOCKS',
+    limit: 200,
+  })
+  return result.structuredContent?.messages.find((m) => m.ts === at)?.text
+}
 
+describe('messages whose content is outside text', () => {
   test('an empty-text post shows its header and section blocks, links resolved, and no button labels', async () => {
     expect(await textAt(ts(3, 14))).toBe(
-      'Incident\nDegraded [Actions](https://githubstatus.com)',
+      'Incident\nDegraded [Actions](https://githubstatus.com)'
     )
   })
 
@@ -885,21 +910,21 @@ describe('messages whose content is outside text', () => {
 
   test('an empty-text rich text post resolves mentions and links, keeps its lines, and skips what it cannot read', async () => {
     expect(await textAt(ts(3, 17))).toBe(
-      'Shipped, thanks @Zach Tamas in [Build | Deploy](https://ci.example.com) (details)\n#cgen',
+      'Shipped, thanks @Zach Tamas in [Build | Deploy](https://ci.example.com) (details)\n#cgen'
     )
   })
 
   test('plain_text in header, fields and context stays literal while mrkdwn resolves', async () => {
     expect(await textAt(ts(3, 18))).toBe(
-      'Ping <@UME>\na & b <#CGEN>\nby @Zach Tamas',
+      'Ping <@UME>\na & b <#CGEN>\nby @Zach Tamas'
     )
   })
 
   test('an empty-text search match uses its attachment fallback', async () => {
     const result = await callTool('slack_search_messages', { query: '"Jira"' })
 
-    expect(result.structuredContent.messages[0].text).toBe(
-      'PROJ-1 created: Fix login',
+    expect(result.structuredContent?.messages[0]?.text).toBe(
+      'PROJ-1 created: Fix login'
     )
   })
 
@@ -908,20 +933,20 @@ describe('messages whose content is outside text', () => {
       query: '"PROJ-2"',
     })
 
-    expect(result.structuredContent.messages[0].text).toBe(
-      'Jira Cloud\nPROJ-2\nStatus: In Progress\nAssignee: @Zach Tamas\nProject Atlas\nDeploy *done*',
+    expect(result.structuredContent?.messages[0]?.text).toBe(
+      'Jira Cloud\nPROJ-2\nStatus: In Progress\nAssignee: @Zach Tamas\nProject Atlas\nDeploy *done*'
     )
   })
 
   test('a markdown block and rich text dates are readable', async () => {
     expect(await textAt(ts(3, 19))).toBe(
-      '**Release** notes\nDue Nov 14, 2023, starts 2023-11-14T22:13:20.000Z, ends never',
+      '**Release** notes\nDue Nov 14, 2023, starts 2023-11-14T22:13:20.000Z, ends never'
     )
   })
 
   test('images and videos show their alt text or title, in context and as blocks', async () => {
     expect(await textAt(ts(3, 20))).toBe(
-      '[image: degraded_performance] API Requests\n[image: Chart <1h>]\n[video: Demo <v2>]',
+      '[image: degraded_performance] API Requests\n[image: Chart <1h>]\n[video: Demo <v2>]'
     )
   })
 
@@ -939,7 +964,7 @@ describe('messages whose content is outside text', () => {
 
   test('a table block shows its cell text, one row per line', async () => {
     expect(await textAt(ts(3, 24))).toBe(
-      'Item\nWidgets | 12 | 1,234 | [spec](https://example.com)',
+      'Item\nWidgets | 12 | 1,234 | [spec](https://example.com)'
     )
   })
 
@@ -965,13 +990,13 @@ describe('messages whose content is outside text', () => {
 
   test('a fenced block keeps its own lines between the prose around it', async () => {
     expect(await textAt(ts(3, 30))).toBe(
-      'before @Zach Tamas\n```\n<@UME>\n```\nafter',
+      'before @Zach Tamas\n```\n<@UME>\n```\nafter'
     )
   })
 
   test('a quote keeps its own lines between the prose around it', async () => {
     expect(await textAt(ts(3, 31))).toBe(
-      'before\n> one @Zach Tamas\n> two\nafter',
+      'before\n> one @Zach Tamas\n> two\nafter'
     )
   })
 
@@ -981,19 +1006,19 @@ describe('messages whose content is outside text', () => {
 
   test('a link Slack auto-linked inside code shows as the text Slack displays', async () => {
     expect(await textAt(ts(3, 33))).toBe(
-      'see `github.com/ruby/json` and `https://ex.test/a` or `bob@ex.test` for @Zach Tamas\n```\npulled "ecr.test/app:v1"\n```',
+      'see `github.com/ruby/json` and `https://ex.test/a` or `bob@ex.test` for @Zach Tamas\n```\npulled "ecr.test/app:v1"\n```'
     )
   })
 
   test('link markup typed as escaped text inside code stays as written', async () => {
     expect(await textAt(ts(3, 34))).toBe(
-      'typed `<https://ex.test/a|literal>` and `&lt;b&gt;`\n```\n<mailto:a@b.c>\n```',
+      'typed `<https://ex.test/a|literal>` and `&lt;b&gt;`\n```\n<mailto:a@b.c>\n```'
     )
   })
 
   test('styled rich text keeps its bold, code, italic and strike', async () => {
     expect(await textAt(ts(3, 35))).toBe(
-      '*Total* via `sum()`, _~not~_ *@Zach Tamas*',
+      '*Total* via `sum()`, _~not~_ *@Zach Tamas*'
     )
   })
 
@@ -1011,9 +1036,7 @@ test('mentions newer than minAgeHours do not use up the limit before older ones 
   })
 
   expect(
-    result.structuredContent.unanswered.map(
-      (u: { message: { ts: string } }) => u.message.ts,
-    ),
+    result.structuredContent?.unanswered.map((u) => u.message.ts)
   ).toContain(busyOld)
 })
 
@@ -1046,7 +1069,7 @@ test('a thread reply addressed to a user ID is rejected without posting', async 
 
   expect({
     isError: result.isError,
-    error: JSON.parse(result.content[0].text).error,
+    error: failureOf(result).error,
     posted,
   }).toEqual({ isError: true, error: 'SlackInputInvalid', posted: [] })
 })
@@ -1055,16 +1078,15 @@ describe('slack_my_activity', () => {
   test('keeps my message from a thread longer than the read cap and marks the thread incomplete', async () => {
     const result = await callTool('slack_my_activity', { since: '2000-01-01' })
 
-    const [conversation, ...rest] = result.structuredContent.conversations
-    const mine = conversation.messages.filter(
-      (m: { fromMe: boolean }) => m.fromMe,
-    )
+    const [conversation, ...rest] =
+      result.structuredContent?.conversations ?? []
+    const mine = conversation?.messages.filter((m) => m.fromMe)
     expect({
       others: rest.length,
-      threadTs: conversation.threadTs,
-      complete: conversation.complete,
-      count: conversation.messages.length,
-      mine: mine.map((m: { ts: string; text: string }) => [m.ts, m.text]),
+      threadTs: conversation?.threadTs,
+      complete: conversation?.complete,
+      count: conversation?.messages.length,
+      mine: mine?.map((m) => [m.ts, m.text]),
     }).toEqual({
       others: 0,
       threadTs: longThread,
@@ -1105,7 +1127,7 @@ describe('slack_draft_to_self', () => {
 
     expect({
       isError: result.isError,
-      error: JSON.parse(result.content[0].text).error,
+      error: failureOf(result).error,
       posted,
     }).toEqual({
       isError: true,
@@ -1115,14 +1137,23 @@ describe('slack_draft_to_self', () => {
   })
 })
 
+const addTada = async () =>
+  await callTool('slack_add_reaction', {
+    channel: 'CGEN',
+    ts: '1700000000.000001',
+    name: ':tada:',
+  })
+
 describe('reactions', () => {
   const link = 'https://acme.slack.com/archives/CGEN/p1700000000000001'
+  const removeTada = async () =>
+    await callTool('slack_remove_reaction', { permalink: link, name: 'tada' })
 
   test('slack_get_reactions names who reacted and marks mine', async () => {
     const result = await callTool('slack_get_reactions', { permalink: link })
 
-    expect(result.structuredContent.message.text).toBe('Shipping #cgen today')
-    expect(result.structuredContent.reactions).toEqual([
+    expect(result.structuredContent?.message.text).toBe('Shipping #cgen today')
+    expect(result.structuredContent?.reactions).toEqual([
       {
         name: 'eyes',
         count: 2,
@@ -1142,24 +1173,13 @@ describe('reactions', () => {
   })
 
   test('adding a reaction twice changes it once, and removing it twice removes it once', async () => {
-    const add = () =>
-      callTool('slack_add_reaction', {
-        channel: 'CGEN',
-        ts: '1700000000.000001',
-        name: ':tada:',
-      })
-    const remove = () =>
-      callTool('slack_remove_reaction', { permalink: link, name: 'tada' })
-
-    const added = [
-      (await add()).structuredContent,
-      (await add()).structuredContent,
-    ]
+    const added = [await addTada(), await addTada()].map(
+      (r) => r.structuredContent
+    )
     const afterAdd = [...(reactionsOn.get('tada') ?? [])]
-    const removed = [
-      (await remove()).structuredContent.changed,
-      (await remove()).structuredContent.changed,
-    ]
+    const removed = [await removeTada(), await removeTada()].map(
+      (r) => r.structuredContent?.changed
+    )
 
     expect(added).toEqual([
       { name: 'tada', changed: true },
@@ -1177,12 +1197,10 @@ describe('reactions', () => {
         permalink: link,
         name: 'eyes',
       },
-      'xoxp-revoked',
+      'xoxp-revoked'
     )
 
-    expect(JSON.parse(result.content[0].text).error).toBe(
-      'SlackApiError:invalid_auth',
-    )
+    expect(failureOf(result).error).toBe('SlackApiError:invalid_auth')
   })
 
   // Slack lists a message once per reaction of mine on it, so CGEN appears twice on page 1 and again on page 2.
@@ -1190,9 +1208,7 @@ describe('reactions', () => {
     const result = await callTool('slack_list_my_reactions', {})
 
     expect(
-      result.structuredContent.messages.map(
-        (m: { channel: { id: string }; ts: string }) => [m.channel.id, m.ts],
-      ),
+      result.structuredContent?.messages.map((m) => [m.channel.id, m.ts])
     ).toEqual([
       ['CGEN', '1700000000.000001'],
       ['CRAND', '1700000000.000002'],
@@ -1202,21 +1218,22 @@ describe('reactions', () => {
   test('slack_list_my_reactions stops at limit', async () => {
     const result = await callTool('slack_list_my_reactions', { limit: 1 })
 
-    expect(result.structuredContent.messages).toHaveLength(1)
+    expect(result.structuredContent?.messages).toHaveLength(1)
   })
 
   test('duplicates do not use up the limit', async () => {
     const result = await callTool('slack_list_my_reactions', { limit: 2 })
 
-    expect(
-      result.structuredContent.messages.map((m: { ts: string }) => m.ts),
-    ).toEqual(['1700000000.000001', '1700000000.000002'])
+    expect(result.structuredContent?.messages.map((m) => m.ts)).toEqual([
+      '1700000000.000001',
+      '1700000000.000002',
+    ])
   })
 
   test('slack_list_my_reactions includes reactions other people left', async () => {
     const result = await callTool('slack_list_my_reactions', { limit: 1 })
 
-    expect(result.structuredContent.messages[0].reactions).toEqual([
+    expect(result.structuredContent?.messages[0]?.reactions).toEqual([
       { name: 'eyes', count: 2, byMe: true },
       { name: 'tada', count: 1, byMe: false },
     ])
@@ -1228,7 +1245,7 @@ test('slack_search_messages recognizes a DM by the match type and names it after
     query: '"Dm only"',
   })
 
-  expect(result.structuredContent.messages[0].channel).toEqual({
+  expect(result.structuredContent?.messages[0]?.channel).toEqual({
     id: 'DBOB',
     name: '@Someone',
     kind: 'dm',
@@ -1238,7 +1255,7 @@ test('slack_search_messages recognizes a DM by the match type and names it after
 test('slack_search_messages names an integration post with a null user after its username', async () => {
   const result = await callTool('slack_search_messages', { query: '"Ticket"' })
 
-  expect(result.structuredContent.messages[0].author).toEqual({
+  expect(result.structuredContent?.messages[0]?.author).toEqual({
     id: '',
     name: 'freshdesk alerts',
   })
@@ -1249,18 +1266,18 @@ test('slack_resolve lists an unknown ID as unresolved but fails the call on a to
   const revoked = await callTool(
     'slack_resolve',
     { ids: ['UEXT', 'UGONE'] },
-    'xoxp-revoked',
+    'xoxp-revoked'
   )
 
   expect({
     unknown: {
       isError: unknown.isError,
-      users: unknown.structuredContent.users.map((u: { id: string }) => u.id),
-      unresolved: unknown.structuredContent.unresolved,
+      users: unknown.structuredContent?.users.map((u) => u.id),
+      unresolved: unknown.structuredContent?.unresolved,
     },
     revoked: {
       isError: revoked.isError,
-      error: JSON.parse(revoked.content[0].text).error,
+      error: failureOf(revoked).error,
     },
   }).toEqual({
     unknown: {
@@ -1277,7 +1294,7 @@ test('a missing token is a tool error telling the user which variable to set', a
 
   expect({
     isError: result.isError,
-    failure: JSON.parse(result.content[0].text),
+    failure: failureOf(result),
   }).toEqual({
     isError: true,
     failure: {
@@ -1291,14 +1308,14 @@ test('a missing token is a tool error telling the user which variable to set', a
 test('parsePermalink reads channel, ts and the thread of a reply link', () => {
   expect(
     parsePermalink(
-      'https://acme.slack.com/archives/C024BE91L/p1508284197000015?thread_ts=1508280000.000100&cid=C024BE91L',
-    ),
+      'https://acme.slack.com/archives/C024BE91L/p1508284197000015?thread_ts=1508280000.000100&cid=C024BE91L'
+    )
   ).toEqual({
     channel: 'C024BE91L',
     ts: '1508284197.000015',
     threadTs: '1508280000.000100',
   })
   expect(
-    parsePermalink('https://acme.slack.com/archives/C024BE91L'),
+    parsePermalink('https://acme.slack.com/archives/C024BE91L')
   ).toBeUndefined()
 })

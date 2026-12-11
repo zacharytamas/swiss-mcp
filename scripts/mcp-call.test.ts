@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import path from 'node:path'
 
 // The interval keeps the fake alive after stdin closes, the way the real server stays alive. It is the fake's
 // lifetime, not a wait in the test.
@@ -22,15 +22,17 @@ if (mode === 'close') require('node:fs').closeSync(1)
 
 let dir: string
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), 'mcp-call-'))
-  mkdirSync(join(dir, 'src'))
-  writeFileSync(join(dir, 'src/main.ts'), fakeServer)
+  dir = mkdtempSync(path.join(tmpdir(), 'mcp-call-'))
+  mkdirSync(path.join(dir, 'src'))
+  writeFileSync(path.join(dir, 'src/main.ts'), fakeServer)
 })
 afterAll(() => {
   for (const f of new Bun.Glob('*.pid').scanSync(dir)) {
     try {
-      process.kill(Number(readFileSync(join(dir, f), 'utf8')))
-    } catch {}
+      process.kill(Number(readFileSync(path.join(dir, f), 'utf-8')))
+    } catch {
+      // Already exited: the tests expect mcp-call to have stopped every fake.
+    }
   }
   rmSync(dir, { recursive: true, force: true })
 })
@@ -39,9 +41,9 @@ afterAll(() => {
 // keeps it open and the test fails on its timeout. The PID file proves the fake started, so the close is not vacuous.
 // Probing the PID instead is wrong on Linux, where a killed server stays a zombie until its new parent reaps it.
 const run = async (mode: string, args: string[]) => {
-  const pidFile = join(dir, `${mode}.pid`)
+  const pidFile = path.join(dir, `${mode}.pid`)
   const proc = Bun.spawn(
-    ['bun', join(import.meta.dir, 'mcp-call.ts'), ...args],
+    ['bun', path.join(import.meta.dir, 'mcp-call.ts'), ...args],
     {
       cwd: dir,
       // A short deadline on the other modes would turn a slow start into exit 124.
@@ -53,7 +55,7 @@ const run = async (mode: string, args: string[]) => {
       },
       stdout: 'ignore',
       stderr: 'pipe',
-    },
+    }
   )
   const [code] = await Promise.all([
     proc.exited,

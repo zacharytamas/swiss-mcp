@@ -1,4 +1,5 @@
 import { runInNewContext } from 'node:vm'
+import { Schema } from 'effect'
 import { program } from './omnifocus-scripts.ts'
 
 // A stand-in for the slice of OmniJS the scripts use, written from Omni's API reference and what was measured on
@@ -30,26 +31,22 @@ export const TagStatus = {
   Dropped: enumValue('Tag.Status', 'Dropped'),
 }
 
-interface FakeTag {
-  id: { primaryKey: string }
+class FakeTag {
+  readonly id: { primaryKey: string }
   name: string
   parent: FakeTag | null
-  readonly children: ReadonlyArray<FakeTag>
-  status: object
-}
-const tag = (
-  id: string,
-  name: string,
-  parent: FakeTag | null = null,
-): FakeTag => ({
-  id: { primaryKey: id },
-  name,
-  parent,
+  status: object = TagStatus.Active
+  constructor(name: string, parent: FakeTag | null = null, id = newId('tag')) {
+    this.id = { primaryKey: id }
+    this.name = name
+    this.parent = parent
+  }
   get children() {
     return tags.filter((t) => t.parent === this)
-  },
-  status: TagStatus.Active,
-})
+  }
+}
+const tag = (id: string, name: string, parent: FakeTag | null = null) =>
+  new FakeTag(name, parent, id)
 
 export const ProjectStatus = {
   Active: enumValue('Project.Status', 'Active'),
@@ -66,43 +63,52 @@ interface FakeFolder {
 export const folder = (
   id: string,
   name: string,
-  parent: FakeFolder | null = null,
+  parent: FakeFolder | null = null
 ) => ({
   id: { primaryKey: id },
   name,
   parent,
 })
-interface FakeProject {
-  id: { primaryKey: string }
+class FakeProject {
+  readonly id: { primaryKey: string }
+  readonly ending: string
   name: string
-  note: string
+  note = ''
   status: object
   parentFolder: FakeFolder | null
-  containsSingletonActions: boolean
-  ending: string
+  containsSingletonActions = false
+  constructor(
+    name: string,
+    parentFolder: FakeFolder | null = null,
+    status: object = ProjectStatus.Active,
+    id = newId('project')
+  ) {
+    this.id = { primaryKey: id }
+    this.ending = `${id}.ending`
+    this.name = name
+    this.status = status
+    this.parentFolder = parentFolder
+  }
 }
 export const project = (
   id: string,
   name: string,
   parentFolder: FakeFolder | null = null,
-  status: object = ProjectStatus.Active,
-) => ({
-  id: { primaryKey: id },
-  name,
-  note: '',
-  status,
-  parentFolder,
-  containsSingletonActions: false,
-  ending: `${id}.ending`,
-})
+  status: object = ProjectStatus.Active
+) => new FakeProject(name, parentFolder, status, id)
 
-export let tasks: Array<FakeTask> = []
-export let tags: Array<FakeTag> = []
-export let projects: Array<FakeProject> = []
-let folders: Array<FakeFolder> = []
-export let moves: Array<[ReadonlyArray<string>, unknown]> = []
-export let ruleCalls: Array<ReadonlyArray<unknown>> = []
+export const tasks: FakeTask[] = []
+export const tags: FakeTag[] = []
+export const projects: FakeProject[] = []
+let folders: FakeFolder[] = []
+export const moves: [readonly string[], unknown][] = []
+export const ruleCalls: (readonly unknown[])[] = []
 let nextId = 1
+const newId = (kind: string) => {
+  const id = `${kind}-${nextId}`
+  nextId += 1
+  return id
+}
 
 export class FakeRule {
   readonly ruleString: string
@@ -114,10 +120,12 @@ export class FakeRule {
     method: null,
     scheduleType: object | null,
     anchorDateKey: object | null,
-    catchUp: boolean | null,
+    catchUp: boolean | null
   ) {
     ruleCalls.push([ruleString, method, scheduleType, anchorDateKey, catchUp])
-    if (!ruleString.startsWith('FREQ=')) throw new Error('Unknown rule')
+    if (!ruleString.startsWith('FREQ=')) {
+      throw new Error('Unknown rule')
+    }
     this.ruleString = ruleString
     this.scheduleType = scheduleType ?? Schedule.Regularly
     this.anchorDateKey = anchorDateKey ?? Anchor.DueDate
@@ -129,24 +137,25 @@ const nextDay = (date: Date | null) =>
   date && new Date(date.getTime() + 24 * 60 * 60 * 1000)
 
 class FakeTask {
-  id = { primaryKey: `task-${nextId++}` }
+  name: string
+  position: unknown
+  id = { primaryKey: newId('task') }
   note = ''
   taskStatus = Status.Available
   completed = false
   deferDate: Date | null = null
   dueDate: Date | null = null
   plannedDate: Date | null = null
-  tags: Array<FakeTag> = []
+  tags: FakeTag[] = []
   parent: FakeTask | null = null
   sequential = false
   estimatedMinutes: number | null = null
   containingProject: FakeProject | null = null
   project: FakeProject | null = null
   repetitionRule: FakeRule | null = null
-  constructor(
-    public name: string,
-    public position?: unknown,
-  ) {
+  constructor(name: string, position?: unknown) {
+    this.name = name
+    this.position = position
     this.containingProject = projects.find((p) => p.ending === position) ?? null
     tasks.push(this)
   }
@@ -169,10 +178,10 @@ class FakeTask {
       ? new Date()
       : (this.parent?.effectiveDropDate ?? null)
   }
-  addTags(more: ReadonlyArray<FakeTag>) {
+  addTags(more: readonly FakeTag[]) {
     this.tags = [...this.tags, ...more.filter((t) => !this.tags.includes(t))]
   }
-  removeTags(less: ReadonlyArray<FakeTag>) {
+  removeTags(less: readonly FakeTag[]) {
     this.tags = this.tags.filter((t) => !less.includes(t))
   }
   private resolve(status: object, completed: boolean) {
@@ -203,38 +212,40 @@ class FakeTask {
     if (allOccurrences) {
       this.taskStatus = Status.Dropped
       this.completed = false
-      for (const t of tasks) if (t.parent === this && !t.completed) t.drop(true)
-    } else this.resolve(Status.Dropped, false)
+      for (const t of tasks) {
+        if (t.parent === this && !t.completed) {
+          t.drop(true)
+        }
+      }
+    } else {
+      this.resolve(Status.Dropped, false)
+    }
   }
 }
 
+// The scripts call these with `new`, as OmniJS does, so each must stay a class.
 const globals = () => ({
-  Task: Object.assign(
-    function (name: string, position: unknown) {
-      return new FakeTask(name, position)
-    },
-    {
-      byIdentifier: (id: string) =>
-        tasks.find((t) => t.id.primaryKey === id) ?? null,
-      Status,
-      RepetitionRule: FakeRule,
-      RepetitionScheduleType: Schedule,
-      AnchorDateKey: Anchor,
-    },
-  ),
-  Tag: function (name: string, parent: FakeTag | null) {
-    const made = tag(`tag-${nextId++}`, name, parent)
-    tags.push(made)
-    return made
+  Task: class extends FakeTask {
+    static byIdentifier = (id: string) =>
+      tasks.find((t) => t.id.primaryKey === id) ?? null
+    static Status = Status
+    static RepetitionRule = FakeRule
+    static RepetitionScheduleType = Schedule
+    static AnchorDateKey = Anchor
   },
-  Project: Object.assign(
-    function (name: string, parentFolder: FakeFolder | null) {
-      const made = project(`project-${nextId++}`, name, parentFolder)
-      projects.push(made)
-      return made
-    },
-    { Status: ProjectStatus },
-  ),
+  Tag: class extends FakeTag {
+    constructor(name: string, parent: FakeTag | null) {
+      super(name, parent)
+      tags.push(this)
+    }
+  },
+  Project: class extends FakeProject {
+    static Status = ProjectStatus
+    constructor(name: string, parentFolder: FakeFolder | null) {
+      super(name, parentFolder)
+      projects.push(this)
+    }
+  },
   Perspective: { Custom: { all: [] } },
   get flattenedTasks() {
     return [...tasks]
@@ -252,7 +263,7 @@ const globals = () => ({
     return tags.filter((t) => t.parent === null)
   },
   inbox: { ending: 'inbox.ending' },
-  moveTasks: (moved: ReadonlyArray<FakeTask>, position: unknown) => {
+  moveTasks: (moved: readonly FakeTask[], position: unknown) => {
     moves.push([moved.map((t) => t.id.primaryKey), position])
     for (const t of moved) {
       t.containingProject = projects.find((p) => p.ending === position) ?? null
@@ -264,40 +275,61 @@ const globals = () => ({
   },
 })
 
-export const evaluate = <A>(
+// Checks the answer against the JSON form of output (a result, or ScriptFailure) and returns it as is, extra fields kept.
+export const evaluate = <A, S extends Schema.Top>(
   script: Parameters<typeof program<A>>[0],
   args: A,
-) => JSON.parse(runInNewContext(program(script, args), globals()) as string)
+  output: S
+) => {
+  const reply: unknown = JSON.parse(
+    String(runInNewContext(program(script, args), globals()))
+  )
+  Schema.asserts(Schema.toEncoded(output), reply)
+  return reply
+}
 
 export const local = (
   y: number,
   mo: number,
   d: number,
   h: number,
-  mi: number,
+  mi: number
 ) => new Date(y, mo - 1, d, h, mi)
 
-export let slot: FakeTag
-export let morning: FakeTag
-export let housekeeping: FakeProject
+const byId = <T extends { id: { primaryKey: string } }>(
+  list: readonly T[],
+  id: string
+): T => {
+  const found = list.find((x) => x.id.primaryKey === id)
+  if (found === undefined) {
+    throw new Error(`The fake database has no ${id}; call reset() first.`)
+  }
+  return found
+}
+// Looked up on each call because reset() builds fresh objects.
+export const slot = () => byId(tags, 'slot')
+export const morning = () => byId(tags, 'morning')
+export const housekeeping = () => byId(projects, 'housekeeping')
 // Every test starts from this database.
 export const reset = () => {
   nextId = 1
-  tasks = []
-  ruleCalls = []
-  moves = []
-  slot = tag('slot', 'Slot')
-  morning = tag('morning', 'Morning', slot)
+  tasks.length = 0
+  ruleCalls.length = 0
+  moves.length = 0
+  const slotTag = tag('slot', 'Slot')
+  const morningTag = tag('morning', 'Morning', slotTag)
   // Two tags named Errands: the top-level one is also a full path.
-  tags = [
-    slot,
-    morning,
+  tags.splice(
+    0,
+    tags.length,
+    slotTag,
+    morningTag,
     tag('home', 'Home'),
     tag('errands', 'Errands'),
-    tag('slot-errands', 'Errands', slot),
-    tag('evening', 'Evening', slot),
-    tag('evening2', 'Evening', tag('work', 'Work')),
-  ]
+    tag('slotTag-errands', 'Errands', slotTag),
+    tag('evening', 'Evening', slotTag),
+    tag('evening2', 'Evening', tag('work', 'Work'))
+  )
   const domestic = folder('domestic', 'Domestic')
   const home = folder('home', 'Home')
   const work = folder('work', 'Work')
@@ -309,10 +341,12 @@ export const reset = () => {
     folder('home-lists', 'Lists', home),
     folder('work-lists', 'Lists', work),
   ]
-  housekeeping = project('housekeeping', 'Housekeeping', domestic)
+  const housekeepingProject = project('housekeeping', 'Housekeeping', domestic)
   // Two projects named Garden: the top-level one is also a full path.
-  projects = [
-    housekeeping,
+  projects.splice(
+    0,
+    projects.length,
+    housekeepingProject,
     project('garden', 'Garden'),
     project('domestic-garden', 'Garden', domestic),
     project('home-shopping', 'Shopping', home),
@@ -323,8 +357,8 @@ export const reset = () => {
     // An old completed Reading and the open one share a path.
     project('reading-2025', 'Reading', null, ProjectStatus.Done),
     project('reading', 'Reading'),
-    project('old-cello', 'Cello', null, ProjectStatus.Done),
-  ]
+    project('old-cello', 'Cello', null, ProjectStatus.Done)
+  )
 }
 
 export const existing = (fields: Partial<FakeTask> = {}) =>

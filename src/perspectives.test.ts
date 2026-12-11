@@ -1,13 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { Result } from 'effect'
-import {
-  perspectiveFilter,
-  type RuleTag,
-  type RuleTask,
-} from './perspectives.ts'
+import { perspectiveFilter } from './perspectives.ts'
+import type { RuleTag, RuleTask } from './perspectives.ts'
 
 // Slot > Morning > Early, and Home on its own.
-const TAGS: ReadonlyArray<RuleTag> = [
+const TAGS: readonly RuleTag[] = [
   { id: 'slot', parentId: null },
   { id: 'morning', parentId: 'slot' },
   { id: 'early', parentId: 'morning' },
@@ -16,7 +13,7 @@ const TAGS: ReadonlyArray<RuleTag> = [
 
 const task = (
   name: string,
-  fields: Partial<RuleTask> = {},
+  fields: Partial<RuleTask> = {}
 ): RuleTask & { readonly name: string } => ({
   name,
   status: 'Available',
@@ -46,7 +43,7 @@ const TASKS = [
 // The names of TASKS the perspective shows; throws if it is unsupported.
 const shown = (rules: unknown, aggregation: unknown = 'all') =>
   TASKS.filter(
-    Result.getOrThrow(perspectiveFilter(rules, aggregation, TAGS)),
+    Result.getOrThrow(perspectiveFilter(rules, aggregation, TAGS))
   ).map((t) => t.name)
 
 const reason = (rules: unknown, aggregation: unknown = 'all') => {
@@ -57,7 +54,7 @@ const reason = (rules: unknown, aggregation: unknown = 'all') => {
 const available = { actionAvailability: 'available' }
 const remaining = { actionAvailability: 'remaining' }
 const OPEN = TASKS.filter(
-  (t) => t.status !== 'Completed' && t.status !== 'Dropped',
+  (t) => t.status !== 'Completed' && t.status !== 'Dropped'
 ).map((t) => t.name)
 
 describe('actionAvailability', () => {
@@ -78,7 +75,7 @@ describe('actionAvailability', () => {
 describe('tag rules', () => {
   test('actionHasAnyOfTags matches a task tagged with any of them', () => {
     expect(
-      shown([remaining, { actionHasAnyOfTags: ['home', 'morning'] }]),
+      shown([remaining, { actionHasAnyOfTags: ['home', 'morning'] }])
     ).toEqual([
       'next at home',
       'blocked in the morning',
@@ -88,7 +85,7 @@ describe('tag rules', () => {
 
   test('actionHasAllOfTags matches a task tagged with every one of them', () => {
     expect(
-      shown([remaining, { actionHasAllOfTags: ['home', 'early'] }]),
+      shown([remaining, { actionHasAllOfTags: ['home', 'early'] }])
     ).toEqual(['due soon, early and home'])
   })
 
@@ -98,7 +95,7 @@ describe('tag rules', () => {
       'due soon, early and home',
     ])
     expect(
-      shown([remaining, { actionHasAllOfTags: ['slot', 'morning'] }]),
+      shown([remaining, { actionHasAllOfTags: ['slot', 'morning'] }])
     ).toEqual(['blocked in the morning', 'due soon, early and home'])
   })
 
@@ -110,16 +107,16 @@ describe('tag rules', () => {
 
   test('ids of deleted tags are dropped from the rule', () => {
     expect(
-      shown([remaining, { actionHasAllOfTags: ['home', 'gone'] }]),
+      shown([remaining, { actionHasAllOfTags: ['home', 'gone'] }])
     ).toEqual(['next at home', 'due soon, early and home'])
   })
 
   test('a tag rule whose tags were all deleted is ignored', () => {
     expect(shown([available, { actionHasAnyOfTags: ['gone'] }])).toEqual(
-      shown([available]),
+      shown([available])
     )
     expect(shown([available, { actionHasAllOfTags: [] }])).toEqual(
-      shown([available]),
+      shown([available])
     )
   })
 })
@@ -130,7 +127,7 @@ describe('task rules', () => {
       'overdue group',
     ])
     expect(shown([available, { actionIsLeaf: true }])).not.toContain(
-      'overdue group',
+      'overdue group'
     )
   })
 
@@ -139,7 +136,7 @@ describe('task rules', () => {
       'deferred',
     ])
     expect(shown([remaining, { actionHasDeferDate: false }])).toEqual(
-      OPEN.filter((name) => name !== 'deferred'),
+      OPEN.filter((name) => name !== 'deferred')
     )
   })
 })
@@ -147,7 +144,7 @@ describe('task rules', () => {
 describe('aggregation', () => {
   test('a null top-level aggregation means all', () => {
     expect(shown([available, { actionHasAnyOfTags: ['home'] }], null)).toEqual(
-      shown([available, { actionHasAnyOfTags: ['home'] }], 'all'),
+      shown([available, { actionHasAnyOfTags: ['home'] }], 'all')
     )
   })
 
@@ -160,7 +157,7 @@ describe('aggregation', () => {
           aggregateType: 'none',
           aggregateRules: [{ actionHasAnyOfTags: ['slot'] }],
         },
-      ]),
+      ])
     ).toEqual(['available untagged', 'next at home', 'deferred'])
   })
 
@@ -175,7 +172,7 @@ describe('aggregation', () => {
             { actionIsLeaf: false },
           ],
         },
-      ]),
+      ])
     ).toEqual(['next at home', 'due soon, early and home', 'overdue group'])
   })
 
@@ -196,7 +193,7 @@ describe('aggregation', () => {
             { actionHasDeferDate: true },
           ],
         },
-      ]),
+      ])
     ).toEqual(['due soon, early and home', 'deferred'])
   })
 
@@ -209,19 +206,19 @@ describe('aggregation', () => {
           aggregateType: 'all',
           aggregateRules: [{ disabledRule: { actionIsLeaf: false } }],
         },
-      ]),
+      ])
     ).toEqual(shown([available]))
   })
 
   test('a disabled rule may hold a rule that is not supported', () => {
     expect(
-      shown([remaining, { disabledRule: { actionAvailability: 'completed' } }]),
+      shown([remaining, { disabledRule: { actionAvailability: 'completed' } }])
     ).toEqual(OPEN)
   })
 
   test('an empty all matches every task', () => {
     expect(
-      shown([remaining, { aggregateType: 'all', aggregateRules: [] }]),
+      shown([remaining, { aggregateType: 'all', aggregateRules: [] }])
     ).toEqual(OPEN)
   })
 
@@ -233,7 +230,7 @@ describe('aggregation', () => {
           aggregateType: 'none',
           aggregateRules: [{ actionHasAnyOfTags: ['gone'] }],
         },
-      ]),
+      ])
     ).toEqual([])
   })
 
@@ -338,14 +335,14 @@ describe('unsupported perspectives', () => {
     ['only rules on deleted tags', [{ actionHasAnyOfTags: ['gone'] }]],
   ])('an any group with %s is not supported', (_, aggregateRules) => {
     expect(reason([remaining, { aggregateType: 'any', aggregateRules }])).toBe(
-      emptyAny,
+      emptyAny
     )
     expect(reason(aggregateRules, 'any')).toBe(emptyAny)
   })
 
   test('a tag rule on deleted tags does not stop a top-level any of availability rules', () => {
     expect(shown([available, { actionHasAnyOfTags: ['gone'] }], 'any')).toEqual(
-      shown([available]),
+      shown([available])
     )
   })
 
@@ -354,7 +351,7 @@ describe('unsupported perspectives', () => {
       reason([
         { actionHasAnyOfTags: ['home'] },
         { aggregateType: 'all', aggregateRules: [available] },
-      ]),
+      ])
     ).toBe('supported')
   })
 })
