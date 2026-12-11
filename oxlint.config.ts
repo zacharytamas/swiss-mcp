@@ -10,6 +10,8 @@ export default defineConfig({
     'location/schema-location': 'error',
     'location/error-location': 'error',
     'effect/no-gen-wrapper': 'error',
+    // AGENTS.md groups a module's error classes in one `*-errors.ts`.
+    'eslint/max-classes-per-file': 'off',
   },
   options: {
     typeAware: true,
