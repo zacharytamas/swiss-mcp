@@ -791,34 +791,29 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
       `"${task.name}" is the project "${omni.projectPath(task.project)}" itself, not a task in it, so it can't be moved. Nothing changed.`
     )
   }
+  // A field named in `clear` becomes null, an omitted one stays undefined (left alone), and a given one is built.
+  const resolve = <V, R>(
+    field: (typeof clear)[number],
+    given: V | undefined,
+    build: (value: V) => R
+  ): R | null | undefined => {
+    if (clear.includes(field)) {
+      return null
+    }
+    return given === undefined ? undefined : build(given)
+  }
   // null moves the task to the Inbox. A task already in the project, or already in the Inbox, is not moved, so it keeps
   // its place there.
-  let project: OFProject | null | undefined
-  if (clear.includes('project')) {
-    project = null
-  } else if (args.project !== undefined) {
-    project = omni.project(args.project)
-  }
+  const project = resolve('project', args.project, (p) => omni.project(p))
   const taskTags = args.tags === undefined ? undefined : omni.tags(args.tags)
-  let deferDate: Date | null | undefined
-  if (clear.includes('deferDate')) {
-    deferDate = null
-  } else if (args.deferDate !== undefined) {
-    deferDate = omni.date(args.deferDate, 'DefaultStartTime')
-  }
-  let dueDate: Date | null | undefined
-  if (clear.includes('dueDate')) {
-    dueDate = null
-  } else if (args.dueDate !== undefined) {
-    dueDate = omni.date(args.dueDate, 'DefaultDueTime')
-  }
-
+  const deferDate = resolve('deferDate', args.deferDate, (d) =>
+    omni.date(d, 'DefaultStartTime')
+  )
+  const dueDate = resolve('dueDate', args.dueDate, (d) =>
+    omni.date(d, 'DefaultDueTime')
+  )
   // A rule can't be edited in place, so a partial change is rebuilt on the fields of the existing rule.
-  let rule: OFRepetitionRule | null | undefined
-  if (clear.includes('repeat')) {
-    rule = null
-  } else if (args.repeat !== undefined) {
-    const change = args.repeat
+  const rule = resolve('repeat', args.repeat, (change) => {
     const old = task.repetitionRule
     const ruleString =
       change.rule ??
@@ -827,7 +822,7 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
         'OmniFocusRepeatInvalid',
         `"${task.name}" does not repeat yet, so repeat needs a rule. Nothing changed.`
       )
-    rule = omni.repetitionRule(
+    return omni.repetitionRule(
       ruleString,
       change.schedule === undefined
         ? (old?.scheduleType ?? null)
@@ -837,7 +832,7 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
         : omni.anchors[change.anchor],
       change.catchUp ?? old?.catchUpAutomatically ?? null
     )
-  }
+  })
 
   if (args.name !== undefined) {
     task.name = args.name
