@@ -1,7 +1,10 @@
 // Run after importing dist/swiss-due.shortcut. Calls the Due tools through the real MCP server and checks what Due reports back.
 // Default: read-only (list reminders). --write: create, reschedule and complete a throwaway reminder.
 // --timer <name>: also start, pause and stop that existing timer.
-type Item = Record<string, unknown>
+import { Schema } from 'effect'
+import { Reply } from './verify-due-schema.ts'
+
+type Item = Readonly<Record<string, unknown>>
 
 const write = Bun.argv.includes('--write')
 const timerFlag = Bun.argv.indexOf('--timer')
@@ -25,20 +28,22 @@ const call = async (tool: string, args: object) => {
     ['bun', 'scripts/mcp-call.ts', tool, JSON.stringify(args)],
     { stdout: 'pipe', stderr: 'inherit' }
   )
-  const reply = JSON.parse(await new Response(proc.stdout).text())
+  const reply = Schema.decodeUnknownSync(Reply)(
+    JSON.parse(await new Response(proc.stdout).text())
+  )
   const ms = Math.round(performance.now() - started)
   const { result } = reply
-  if (!result || result.isError) {
+  if (!result || result.isError === true) {
     return {
       ms,
       items: undefined,
       problem: JSON.stringify(result?.content?.[0]?.text ?? reply.error),
     }
   }
-  const content = result.structuredContent ?? {}
+  const content = result.structuredContent
   return {
     ms,
-    items: (content.reminders ?? content.timers) as readonly Item[] | undefined,
+    items: content?.reminders ?? content?.timers,
     problem: undefined,
   }
 }
