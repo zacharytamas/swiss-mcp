@@ -25,5 +25,10 @@ export default defineConfig({
       files: ['src/omnifocus-scripts.ts'],
       rules: { 'unicorn/consistent-function-scoping': 'off' },
     },
+    {
+      // A Schema and its type share a name (`const X = Schema…` / `type X`); tsc already rejects real redeclarations.
+      files: ['**/*-schema.ts'],
+      rules: { 'eslint/no-redeclare': 'off' },
+    },
   ],
 })
