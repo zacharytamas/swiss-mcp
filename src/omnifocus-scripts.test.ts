@@ -977,6 +977,25 @@ describe('scheduleSnapshot', () => {
     })
   })
 
+  test('a blocked task with a tag cycle fails inside OmniFocus before the snapshot is decoded', () => {
+    // Bound the walk even if cycle detection regresses.
+    let reads = 0
+    Object.defineProperty(slot(), 'parent', {
+      get() {
+        reads += 1
+        if (reads > 10) {
+          throw new Error('Tag traversal did not terminate')
+        }
+        return morning()
+      },
+    })
+    existing({ tags: [morning()], taskStatus: Status.Blocked })
+
+    expect(() => evaluate(scheduleSnapshot, {}, Schema.Unknown)).toThrow(
+      'OmniFocus tag hierarchy contains a cycle'
+    )
+  })
+
   test("availability is OmniFocus's Blocked status with every cause it can name, and unknown when it names none", () => {
     const bikes = rootOf(project('bikes', 'Bikes', null, ProjectStatus.OnHold))
     const brakes = inside(bikes, 'Fix brakes', { taskStatus: Status.Blocked })

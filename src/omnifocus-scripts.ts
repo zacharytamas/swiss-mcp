@@ -597,7 +597,13 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
   const now = new Date()
   const onHold = (status: unknown) => omni.enumName(status) === 'OnHold'
   const tagOnHold = (tag: OFTag) => {
+    const seen = new Set<string>()
     for (let at: OFTag | null = tag; at; at = at.parent) {
+      const id = at.id.primaryKey
+      if (seen.has(id)) {
+        throw new Error('OmniFocus tag hierarchy contains a cycle')
+      }
+      seen.add(id)
       if (onHold(at.status)) {
         return true
       }
