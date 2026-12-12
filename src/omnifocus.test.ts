@@ -365,6 +365,7 @@ const strange = `Call "Dad" about Zoë's \\ backslash\nsecond line 🎉`
 const scheduled = (id: string, predecessorIds: string[]) => ({
   id,
   name: id,
+  completionToken: 'from-snapshot',
   kind: 'action',
   tagIds: ['morning'],
   projectId: null,
@@ -409,6 +410,7 @@ describe('OmniFocus tools over MCP', () => {
       ['omnifocus_create_project', false, false, false],
       ['omnifocus_create_task', false, false, true],
       ['omnifocus_update_task', false, true, true],
+      ['omnifocus_complete_scheduled_task', false, true, false],
       ['omnifocus_complete_tasks', false, true, true],
       ['omnifocus_drop_tasks', false, true, false],
     ])
@@ -498,6 +500,17 @@ describe('OmniFocus tools over MCP', () => {
       tasks: [MORNING_TASK],
       omitted: 0,
     })
+  })
+
+  test('passes the opaque token through to one guarded completion script', async () => {
+    const input = { id: 'a', completionToken: strange }
+    const result = { id: 'a', outcome: 'changed' }
+    const reply = await callTool('omnifocus_complete_scheduled_task', input, {
+      reply: JSON.stringify(result),
+    })
+    const { args } = await sent()
+    expect(args).toEqual(input)
+    expect(reply.result?.structuredContent).toEqual(result)
   })
 
   test('omnifocus_schedule_snapshot sends what to track and returns the snapshot OmniFocus answered', async () => {

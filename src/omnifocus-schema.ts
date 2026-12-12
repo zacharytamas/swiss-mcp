@@ -388,7 +388,7 @@ export const CompleteTasksParams = Schema.Struct({
       deferDate: Schema.optionalKey(
         Schema.NullOr(LocalMinute).annotate({
           description:
-            "The task's deferDate exactly as a tool last returned it (YYYY-MM-DD HH:mm, or null if it had none). Required for a repeating task; may be left out for one that does not repeat.",
+            "The task's direct deferDate (YYYY-MM-DD HH:mm, or null if unset). Required for repeats. Never substitute effectiveDeferDate. Equal values can recur across occurrences.",
         })
       ),
       skip: Omittable(
@@ -430,7 +430,26 @@ const Instant = Schema.String.check(
   )
 )
 
+export const CompleteScheduledTaskParams = Schema.Struct({
+  id: TaskId,
+  completionToken: NonEmpty.annotate({
+    description:
+      'Opaque value from this action in the schedule snapshot the user saw.',
+  }),
+})
+export type CompleteScheduledTaskParams =
+  typeof CompleteScheduledTaskParams.Type
+
+export const ScheduledCompletion = Schema.Struct({
+  id: NonEmpty,
+  outcome: Schema.Literals(['completed', 'changed']),
+})
+
 const ScheduledTask = Schema.Struct({
+  completionToken: Schema.NullOr(NonEmpty).annotate({
+    description:
+      'Pass unchanged to omnifocus_complete_scheduled_task. Null when unavailable.',
+  }),
   id: Schema.String,
   name: Schema.String,
   kind: Schema.Literals(['action', 'actionGroup']),

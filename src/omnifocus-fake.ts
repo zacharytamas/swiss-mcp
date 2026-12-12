@@ -141,6 +141,7 @@ class FakeTask {
   position: unknown
   id = { primaryKey: newId('task') }
   note = ''
+  modified: Date | null = new Date(1)
   taskStatus = Status.Available
   completed = false
   deferDate: Date | null = null

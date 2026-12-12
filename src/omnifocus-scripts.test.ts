@@ -24,6 +24,7 @@ import {
 } from './omnifocus-fake.ts'
 import {
   CompleteResults,
+  ScheduledCompletion,
   DroppedTasks,
   FoundTasks,
   ScheduleSnapshot,
@@ -36,6 +37,7 @@ import type {
   ScheduleSnapshotParams,
 } from './omnifocus-schema.ts'
 import {
+  completeScheduledTask,
   completeTasks,
   createTask,
   dropTasks,
@@ -508,6 +510,16 @@ describe('completeTasks', () => {
     expect(task.deferDate).toEqual(local(2026, 10, 27, 6, 0))
   })
 
+  test('restoring the direct date lets a stale request match a later occurrence', () => {
+    const task = daily()
+    const request = { id: task.id.primaryKey, deferDate: '2026-10-27 06:00' }
+    const [first] = complete(CompleteResults, request).results
+    task.deferDate = local(2026, 10, 27, 6, 0)
+    const [replay] = complete(CompleteResults, request).results
+    expect(replay?.completed?.id).not.toBe(first?.completed?.id)
+    expect(replay?.next?.id).toBe(request.id)
+  })
+
   test('changes nothing once the task has moved on from the deferDate the caller saw', () => {
     const task = daily()
     complete(CompleteResults, {
@@ -864,6 +876,122 @@ const order = () => {
 const withId = (id: string, fields: Parameters<typeof existing>[0] = {}) =>
   existing({ id: { primaryKey: id }, name: id, ...fields })
 
+const requestFor = (task: ReturnType<typeof existing>) => {
+  const completionToken = row(task)?.completionToken
+  if (completionToken === null || completionToken === undefined) {
+    throw new Error('Expected a completion token')
+  }
+  return { id: task.id.primaryKey, completionToken }
+}
+const submit = (input: ReturnType<typeof requestFor>) =>
+  evaluate(completeScheduledTask, input, ScheduledCompletion).outcome
+
+describe('completeScheduledTask', () => {
+  test('one tap advances a daily repeat only once, even if the direct date is restored', () => {
+    const t = daily()
+    const before = t.deferDate
+    const input = requestFor(t)
+    expect(submit(input)).toBe('completed')
+    expect(submit(input)).toBe('changed')
+    t.deferDate = before
+    t.modified = new Date(100)
+    expect(submit(input)).toBe('changed')
+    expect(tasks).toHaveLength(2)
+  })
+
+  test('uses direct dates even under a deferred parent and checks the repeat rule', () => {
+    const t = daily()
+    t.parent = existing({ deferDate: t.deferDate })
+    t.dueDate = t.deferDate
+    t.deferDate = null
+    const input = requestFor(t)
+    t.drop(false)
+    expect(submit(input)).toBe('changed')
+    const next = requestFor(t)
+    t.repetitionRule = null
+    expect(submit(next)).toBe('changed')
+    expect(t.completed).toBe(false)
+  })
+
+  test('a sibling can finish, but a repeating project resetting invalidates a nested child', () => {
+    const root = daily()
+    root.project = housekeeping()
+    const group = existing({ parent: root })
+    const a = existing({ parent: group })
+    const b = existing({ parent: group })
+    const first = requestFor(a)
+    const next = requestFor(b)
+    expect(submit(first)).toBe('completed')
+    root.modified = new Date(123)
+    expect(submit(next)).toBe('completed')
+    root.deferDate = local(2026, 10, 28, 6, 0)
+    b.taskStatus = Status.Available
+    b.completed = false
+    expect(submit(next)).toBe('changed')
+    expect(b.completed).toBe(false)
+  })
+
+  test('confirms the last child by the new completed copy when its original has already reset', () => {
+    const parent = daily()
+    const t = existing({ parent })
+    const input = requestFor(t)
+    t.markComplete = () => {
+      withId(`${t.id.primaryKey}.0`, {
+        completed: true,
+        taskStatus: Status.Completed,
+      })
+      parent.deferDate = local(2026, 10, 28, 6, 0)
+      return t
+    }
+    expect(submit(input)).toBe('completed')
+    expect(t.completed).toBe(false)
+    expect(submit(input)).toBe('changed')
+  })
+
+  test('an already existing copy cannot confirm a new write', () => {
+    const t = existing({ parent: daily() })
+    withId(`${t.id.primaryKey}.0`, {
+      completed: true,
+      taskStatus: Status.Completed,
+    })
+    const input = requestFor(t)
+    t.markComplete = () => t
+    expect(() => submit(input)).toThrow('did not confirm completion')
+  })
+
+  test('rejects a changed, closed, deleted or different task without mutation', () => {
+    const t = existing()
+    const other = existing()
+    const input = requestFor(t)
+    expect(submit({ ...input, id: other.id.primaryKey })).toBe('changed')
+    expect(submit({ ...input, id: 'missing' })).toBe('changed')
+    t.modified = new Date(2)
+    expect(submit(input)).toBe('changed')
+    const next = requestFor(t)
+    t.drop(true)
+    expect(submit(next)).toBe('changed')
+    expect(other.completed || t.completed).toBe(false)
+  })
+
+  test('detects a new completion copy even when dates and timestamp match', () => {
+    const t = daily()
+    const input = requestFor(t)
+    withId(`${t.id.primaryKey}.0`, { taskStatus: Status.Completed })
+    expect(submit(input)).toBe('changed')
+    expect(tasks).toHaveLength(2)
+  })
+
+  test('withholds completion without a timestamp or a direct date on each repeating owner', () => {
+    const t = daily()
+    t.deferDate = null
+    expect(row(t)?.completionToken).toBeNull()
+    const child = existing({ parent: t })
+    expect(row(child)?.completionToken).toBeNull()
+    expect(row(existing({ modified: null }))?.completionToken).toBeNull()
+    expect(row(daily())?.completionToken).toBeString()
+  })
+})
+
 describe('scheduleSnapshot', () => {
   type Fields = Parameters<typeof existing>[0]
   const rootOf = (of: ReturnType<typeof housekeeping>, fields: Fields = {}) =>
@@ -1025,7 +1153,7 @@ describe('scheduleSnapshot', () => {
       plannedDate: local(2026, 11, 2, 9, 0),
     })
 
-    expect(row(call)).toEqual({
+    expect(row(call)).toMatchObject({
       projectId: null,
       tagIds: [],
       flagged: false,
@@ -1041,7 +1169,7 @@ describe('scheduleSnapshot', () => {
       predecessorIds: [],
       availability: { blocked: false, reasons: [] },
     })
-    expect(row(sweep)).toEqual({
+    expect(row(sweep)).toMatchObject({
       projectId: 'housekeeping',
       tagIds: [],
       flagged: false,
@@ -1159,6 +1287,42 @@ describe('scheduleSnapshot', () => {
     expect(reply.tasks).toEqual(snap().tasks)
     expect(reply.tasks.map((t) => t.id)).toEqual(['open'])
     expect(snap().tracked).toEqual([])
+  })
+
+  test('an inherited defer date fails the direct check, but replaying null can advance the same id twice', () => {
+    const group = existing({ deferDate: local(2026, 10, 27, 6, 0) })
+    const task = inside(group, 'Stretch', {
+      dueDate: local(2026, 10, 27, 9, 0),
+      repetitionRule: new FakeRule(
+        'FREQ=DAILY',
+        null,
+        null,
+        Anchor.DueDate,
+        null
+      ),
+    })
+    const id = task.id.primaryKey
+    expect(row(task)?.effectiveDeferDate).toBe(group.deferDate?.toISOString())
+    expect(
+      complete(ScriptFailure, { id, deferDate: '2026-10-27 06:00' })._tag
+    ).toBe('OmniFocusOccurrenceMoved')
+    expect(complete(ScriptFailure, { id })._tag).toBe(
+      'OmniFocusOccurrenceRequired'
+    )
+
+    const request = { id, deferDate: null }
+    const [first] = complete(CompleteResults, request).results
+    const [replay] = complete(CompleteResults, request).results
+    expect(first?.next).toMatchObject({
+      id,
+      deferDate: null,
+      dueDate: '2026-10-28 09:00',
+    })
+    expect(replay?.next).toMatchObject({
+      id,
+      deferDate: null,
+      dueDate: '2026-10-29 09:00',
+    })
   })
 
   test('a repeating task that moved on keeps its id, so it is open with its next dates, and the completed occurrence is not listed', () => {
