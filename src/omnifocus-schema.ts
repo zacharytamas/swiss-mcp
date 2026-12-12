@@ -434,6 +434,25 @@ const ScheduledTask = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   kind: Schema.Literals(['action', 'actionGroup']),
+  tagIds: Schema.Array(NonEmpty).annotate({
+    description: 'Direct tag IDs. Follow tags.parentId to include ancestors.',
+  }),
+  projectId: Schema.NullOr(NonEmpty).annotate({
+    description: 'Containing project ID, null in the Inbox.',
+  }),
+  flagged: Schema.Boolean.annotate({
+    description: 'Flag set directly on this task.',
+  }),
+  effectiveFlagged: Schema.Boolean.annotate({
+    description: 'Includes flags inherited from a group or project.',
+  }),
+  plannedDate: Schema.NullOr(Instant).annotate({
+    description:
+      'Direct planning preference in UTC, null when unset. Does not constrain availability or deadlines.',
+  }),
+  repeat: Schema.NullOr(Repeat).annotate({
+    description: 'Direct repetition rule, null when unset.',
+  }),
   estimatedMinutes: Schema.NullOr(Schema.Finite),
   effectiveDeferDate: Schema.NullOr(Instant),
   effectiveDueDate: Schema.NullOr(Instant),
@@ -453,6 +472,12 @@ const ScheduledTask = Schema.Struct({
 })
 
 export const ScheduleSnapshot = Schema.Struct({
+  tags: Schema.Array(
+    Schema.Struct({ id: NonEmpty, parentId: Schema.NullOr(NonEmpty) })
+  ).annotate({
+    description:
+      'All tags, including unused ones. Roots have null parentId. An absent ID is missing.',
+  }),
   tasks: Schema.Array(ScheduledTask),
   tracked: Schema.Array(
     Schema.Struct({
@@ -471,6 +496,30 @@ export const ScheduleSnapshot = Schema.Struct({
     description: 'One per distinct trackedTaskIds entry, in the order given.',
   }),
 }).check(
+  Schema.makeFilter(({ tasks, tags }) => {
+    const parents = new Map(tags.map(({ id, parentId }) => [id, parentId]))
+    if (parents.size !== tags.length) {
+      return 'a tag is listed more than once'
+    }
+    for (const { id } of tags) {
+      const seen = new Set<string>()
+      let at: string | null = id
+      while (at !== null) {
+        if (seen.has(at)) {
+          return 'the tag hierarchy contains a cycle'
+        }
+        seen.add(at)
+        const parent = parents.get(at)
+        if (parent === undefined) {
+          return 'a parent tag is missing'
+        }
+        at = parent
+      }
+    }
+    return tasks.some((task) => task.tagIds.some((id) => !parents.has(id)))
+      ? 'a task references a missing tag'
+      : undefined
+  }),
   Schema.makeFilter(({ tasks }) => {
     const ids = new Set(tasks.map((t) => t.id))
     if (ids.size !== tasks.length) {

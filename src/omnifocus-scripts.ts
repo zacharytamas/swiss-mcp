@@ -61,6 +61,8 @@ interface OFTask {
   readonly completed: boolean
   deferDate: Date | null
   dueDate: Date | null
+  readonly flagged: boolean
+  readonly effectiveFlagged: boolean
   readonly plannedDate: Date | null
   readonly effectiveDeferDate: Date | null
   readonly effectiveDueDate: Date | null
@@ -237,6 +239,16 @@ const lib = () => {
     }
   }
 
+  const repeat = (rule: OFRepetitionRule | null) =>
+    rule === null
+      ? null
+      : {
+          rule: rule.ruleString,
+          schedule: keyOf(schedules, rule.scheduleType),
+          anchor: keyOf(anchors, rule.anchorDateKey),
+          catchUp: rule.catchUpAutomatically,
+        }
+
   const task = (t: OFTask) => ({
     id: t.id.primaryKey,
     name: t.name,
@@ -248,15 +260,7 @@ const lib = () => {
     tags: t.tags.map(tagPath),
     project:
       t.containingProject === null ? null : projectPath(t.containingProject),
-    repeat:
-      t.repetitionRule === null
-        ? null
-        : {
-            rule: t.repetitionRule.ruleString,
-            schedule: keyOf(schedules, t.repetitionRule.scheduleType),
-            anchor: keyOf(anchors, t.repetitionRule.anchorDateKey),
-            catchUp: t.repetitionRule.catchUpAutomatically,
-          },
+    repeat: repeat(t.repetitionRule),
   })
   const find = (id: string) =>
     Task.byIdentifier(id) ??
@@ -410,6 +414,7 @@ const lib = () => {
     schedules,
     anchors,
     repetitionRule,
+    repeat,
     task,
     find,
     checkEach,
@@ -597,7 +602,13 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
   const now = new Date()
   const onHold = (status: unknown) => omni.enumName(status) === 'OnHold'
   const tagOnHold = (tag: OFTag) => {
+    const seen = new Set<string>()
     for (let at: OFTag | null = tag; at; at = at.parent) {
+      const id = at.id.primaryKey
+      if (seen.has(id)) {
+        throw new Error('OmniFocus tag hierarchy contains a cycle')
+      }
+      seen.add(id)
       if (onHold(at.status)) {
         return true
       }
@@ -629,8 +640,12 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
     }
   }
 
-  const iso = (date: Date | null) => date?.toISOString() ?? null
+  const iso = (date: Date | null) => (date === null ? null : date.toISOString())
   return {
+    tags: flattenedTags.map(({ id, parent }) => ({
+      id: id.primaryKey,
+      parentId: parent === null ? null : parent.id.primaryKey,
+    })),
     tasks: flattenedTasks
       .filter((t) => t.project === null && isOpen(t))
       .map((t) => {
@@ -643,6 +658,15 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
           id: t.id.primaryKey,
           name: t.name,
           kind: group ? 'actionGroup' : 'action',
+          tagIds: t.tags.map((tag) => tag.id.primaryKey),
+          projectId:
+            t.containingProject === null
+              ? null
+              : t.containingProject.id.primaryKey,
+          flagged: t.flagged,
+          effectiveFlagged: t.effectiveFlagged,
+          plannedDate: iso(t.plannedDate),
+          repeat: omni.repeat(t.repetitionRule),
           estimatedMinutes: t.estimatedMinutes,
           effectiveDeferDate: iso(t.effectiveDeferDate),
           effectiveDueDate: iso(t.effectiveDueDate),
