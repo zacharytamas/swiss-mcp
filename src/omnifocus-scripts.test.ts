@@ -17,6 +17,7 @@ import {
   Schedule,
   slot,
   Status,
+  tag,
   TagStatus,
   tags,
   tasks,
@@ -941,7 +942,76 @@ describe('scheduleSnapshot', () => {
     ])
   })
 
-  test('gives the estimate as stored and the effective dates, inherited ones too, as ISO instants, never the planned date', () => {
+  test('direct tags and the full hierarchy reproduce nested ID search and distinguish unused from missing tags', () => {
+    const early = tag('early', 'Early', morning())
+    tags.push(early)
+    withId('deep', { tags: [early] })
+    withId('direct', { tags: [slot()] })
+    withId('nested', { tags: [morning()] })
+    withId('other')
+    const result = snap()
+    expect(result.tasks.map((t) => t.tagIds)).toEqual([
+      ['early'],
+      ['slot'],
+      ['morning'],
+      [],
+    ])
+    const parents = new Map(result.tags.map((t) => [t.id, t.parentId]))
+    expect(parents.get('slot')).toBeNull()
+    expect(parents.get('morning')).toBe('slot')
+    expect(parents.has('home')).toBe(true)
+    expect(parents.has('missing')).toBe(false)
+    for (const target of ['slot', 'morning', 'early', 'home']) {
+      const matches = (id: string): boolean => {
+        const parent = parents.get(id)
+        return id === target || (typeof parent === 'string' && matches(parent))
+      }
+      const matched = result.tasks.filter((t) => t.tagIds.some(matches))
+      expect(matched.map((t) => t.id)).toEqual(
+        find({ tag: target }).tasks.map((t) => t.id)
+      )
+    }
+  })
+
+  test('a recurring group keeps its own flag, plan and rule while its child inherits only the effective flag', () => {
+    const group = inside(rootOf(housekeeping()), 'Group', {
+      flagged: true,
+      plannedDate: local(2026, 11, 1, 9, 0),
+      repetitionRule: new FakeRule(
+        'FREQ=WEEKLY',
+        null,
+        Schedule.FromCompletion,
+        Anchor.PlannedDate,
+        true
+      ),
+      tags: [morning()],
+    })
+    const child = inside(group, 'Child')
+    expect(row(group)).toMatchObject({
+      kind: 'actionGroup',
+      projectId: 'housekeeping',
+      tagIds: ['morning'],
+      flagged: true,
+      effectiveFlagged: true,
+      plannedDate: local(2026, 11, 1, 9, 0).toISOString(),
+      repeat: {
+        rule: 'FREQ=WEEKLY',
+        schedule: 'fromCompletion',
+        anchor: 'plannedDate',
+        catchUp: true,
+      },
+    })
+    expect(row(child)).toMatchObject({
+      projectId: 'housekeeping',
+      tagIds: [],
+      flagged: false,
+      effectiveFlagged: true,
+      plannedDate: null,
+      repeat: null,
+    })
+  })
+
+  test('keeps planned instants separate from inherited defer and due dates and preserves estimates', () => {
     const call = existing({
       name: 'Call',
       plannedDate: local(2026, 11, 2, 9, 0),
@@ -956,6 +1026,12 @@ describe('scheduleSnapshot', () => {
     })
 
     expect(row(call)).toEqual({
+      projectId: null,
+      tagIds: [],
+      flagged: false,
+      effectiveFlagged: false,
+      plannedDate: local(2026, 11, 2, 9, 0).toISOString(),
+      repeat: null,
       id: call.id.primaryKey,
       name: 'Call',
       kind: 'action',
@@ -966,6 +1042,12 @@ describe('scheduleSnapshot', () => {
       availability: { blocked: false, reasons: [] },
     })
     expect(row(sweep)).toEqual({
+      projectId: 'housekeeping',
+      tagIds: [],
+      flagged: false,
+      effectiveFlagged: false,
+      plannedDate: local(2026, 11, 2, 9, 0).toISOString(),
+      repeat: null,
       id: sweep.id.primaryKey,
       name: 'Sweep',
       kind: 'action',
@@ -1106,7 +1188,8 @@ describe('scheduleSnapshot', () => {
   })
 
   test('lists every remaining action with no cap, and an empty database is an empty snapshot', () => {
-    expect(snap()).toEqual({ tasks: [], tracked: [] })
+    tags.length = 0
+    expect(snap()).toEqual({ tags: [], tasks: [], tracked: [] })
 
     for (let i = 0; i < 150; i += 1) {
       existing({ name: `Task ${i}` })

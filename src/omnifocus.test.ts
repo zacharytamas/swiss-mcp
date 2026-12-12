@@ -366,6 +366,17 @@ const scheduled = (id: string, predecessorIds: string[]) => ({
   id,
   name: id,
   kind: 'action',
+  tagIds: ['morning'],
+  projectId: null,
+  flagged: false,
+  effectiveFlagged: true,
+  plannedDate: '2026-11-01T09:00:00.000Z',
+  repeat: {
+    rule: 'FREQ=DAILY',
+    schedule: 'regularly',
+    anchor: 'plannedDate',
+    catchUp: false,
+  },
   estimatedMinutes: null,
   effectiveDeferDate: '2026-11-02T06:00:00.000Z',
   effectiveDueDate: null,
@@ -491,6 +502,7 @@ describe('OmniFocus tools over MCP', () => {
 
   test('omnifocus_schedule_snapshot sends what to track and returns the snapshot OmniFocus answered', async () => {
     const snapshot = {
+      tags: TAG_TREE.map(({ id, parentId }) => ({ id, parentId })),
       tasks: [scheduled('t1', []), scheduled('t2', ['t1'])],
       tracked: [],
     }
@@ -525,7 +537,7 @@ describe('OmniFocus tools over MCP', () => {
     const empty = await callTool(
       'omnifocus_schedule_snapshot',
       {},
-      { reply: JSON.stringify({ tasks: [], tracked: [] }) }
+      { reply: JSON.stringify({ tags: [], tasks: [], tracked: [] }) }
     )
     const failed = await callTool(
       'omnifocus_schedule_snapshot',
@@ -534,7 +546,11 @@ describe('OmniFocus tools over MCP', () => {
     )
 
     expect(empty.result?.isError).toBe(false)
-    expect(empty.result?.structuredContent).toEqual({ tasks: [], tracked: [] })
+    expect(empty.result?.structuredContent).toEqual({
+      tags: [],
+      tasks: [],
+      tracked: [],
+    })
     expect(failure(failed).error).toBe('OmniFocusFailed')
   })
 
@@ -545,25 +561,46 @@ describe('OmniFocus tools over MCP', () => {
     'a schedule snapshot with %s is OmniFocusOutputInvalid',
     async (_, ids, predecessorIds) => {
       const tasks = ids.map((id) => ({
-        id,
-        name: id,
-        kind: 'action',
-        estimatedMinutes: null,
-        effectiveDeferDate: null,
-        effectiveDueDate: null,
-        predecessorIds,
-        availability: { blocked: false, reasons: [] },
+        ...scheduled(id, predecessorIds),
+        tagIds: [],
       }))
 
       const reply = await callTool(
         'omnifocus_schedule_snapshot',
         {},
-        { reply: JSON.stringify({ tasks, tracked: [] }) }
+        { reply: JSON.stringify({ tags: [], tasks, tracked: [] }) }
       )
 
       expect(failure(reply).error).toBe('OmniFocusOutputInvalid')
     }
   )
+
+  test.each([
+    ['absent inventory', undefined],
+    ['unlisted direct tag', []],
+    ['missing parent', [{ id: 'morning', parentId: 'slot' }]],
+    ['cycle', [{ id: 'morning', parentId: 'morning' }]],
+    [
+      'duplicate ID',
+      [
+        { id: 'morning', parentId: null },
+        { id: 'morning', parentId: null },
+      ],
+    ],
+  ])('rejects incomplete schedule tag data (%s)', async (_, tags) => {
+    const reply = await callTool(
+      'omnifocus_schedule_snapshot',
+      {},
+      {
+        reply: JSON.stringify({
+          tags,
+          tasks: [scheduled('t1', [])],
+          tracked: [],
+        }),
+      }
+    )
+    expect(failure(reply).error).toBe('OmniFocusOutputInvalid')
+  })
 
   test('omnifocus_list_projects returns the projects OmniFocus listed', async () => {
     const projects = [

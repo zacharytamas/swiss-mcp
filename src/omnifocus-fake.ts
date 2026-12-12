@@ -45,7 +45,7 @@ class FakeTag {
     return tags.filter((t) => t.parent === this)
   }
 }
-const tag = (id: string, name: string, parent: FakeTag | null = null) =>
+export const tag = (id: string, name: string, parent: FakeTag | null = null) =>
   new FakeTag(name, parent, id)
 
 export const ProjectStatus = {
@@ -145,6 +145,10 @@ class FakeTask {
   completed = false
   deferDate: Date | null = null
   dueDate: Date | null = null
+  flagged = false
+  get effectiveFlagged(): boolean {
+    return this.flagged || this.parent?.effectiveFlagged === true
+  }
   plannedDate: Date | null = null
   tags: FakeTag[] = []
   parent: FakeTask | null = null
@@ -316,6 +320,7 @@ export const reset = () => {
   tasks.length = 0
   ruleCalls.length = 0
   moves.length = 0
+  const workTag = tag('work', 'Work')
   const slotTag = tag('slot', 'Slot')
   const morningTag = tag('morning', 'Morning', slotTag)
   // Two tags named Errands: the top-level one is also a full path.
@@ -328,7 +333,8 @@ export const reset = () => {
     tag('errands', 'Errands'),
     tag('slotTag-errands', 'Errands', slotTag),
     tag('evening', 'Evening', slotTag),
-    tag('evening2', 'Evening', tag('work', 'Work'))
+    workTag,
+    tag('evening2', 'Evening', workTag)
   )
   const domestic = folder('domestic', 'Domestic')
   const home = folder('home', 'Home')

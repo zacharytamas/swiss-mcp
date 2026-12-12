@@ -56,7 +56,7 @@ Measured on Due 26.4.4:
 | `omnifocus_list_perspectives` | List custom perspectives and whether their tasks can be worked out here |
 | `omnifocus_perspective_tasks` | The tasks a custom perspective shows, by its exact `perspective` name |
 | `omnifocus_find_tasks` | Find tasks anywhere by part of the name (`text`), `project` and `tag`; `includeClosed` adds completed and dropped ones, at most 100 |
-| `omnifocus_schedule_snapshot` | Every remaining action, uncapped, with estimate, effective dates, `predecessorIds` and blocked reasons; `trackedTaskIds` looks up status |
+| `omnifocus_schedule_snapshot` | All remaining actions and groups, tag hierarchy, projects by ID, flags, estimates, dates, repeat rules, dependencies and tracked status |
 | `omnifocus_list_tags` | List tags with their full paths (`Slot/Morning`) and status |
 | `omnifocus_list_projects` | List projects with their full paths (`Domestic/Housekeeping`) and status |
 | `omnifocus_create_tag` | Make a tag, top-level or inside a `parent`; one already there is returned with `created: false` |
@@ -123,6 +123,45 @@ Measured on OmniFocus 4.9.3:
 - `omnifocus_complete_tasks` tells occurrences apart by `deferDate`, so for a repeating task without a defer date it can't stop a second completion.
 - A task's tags must already exist; `omnifocus_create_tag` makes new ones. A tag is given by its id, by its full path or by a name only one tag has.
 - A task's project must already exist; `omnifocus_create_project` makes new ones. Projects are given the same way, by id, by full path (folders first) or by a name only one project has. A completed or dropped project takes no tasks: OmniFocus would reopen a completed one, and a task added to a dropped one is dropped. An on-hold project takes them, and they are Blocked.
+
+### Planning with one OmniFocus read
+
+`omnifocus_schedule_snapshot({})` returns `{ tasks, tracked, tags }` in one Apple Event. Optional `trackedTaskIds` adds status lookups without narrowing the backlog. The uncapped rows include Inbox tasks and action groups. Project roots and effectively completed or dropped tasks are excluded, so compare tag matches with `omnifocus_find_tasks` only within the remaining backlog and check its `omitted` count.
+
+- `tags` contains every OmniFocus tag as `{ id: string, parentId: string | null }`, including unused tags. Only roots have a null parent. All IDs are OmniFocus primary keys.
+- Each row has `tagIds: string[]` from the task’s own tags (empty if untagged) and `projectId: string | null` for its containing project (null in the Inbox). Tag ancestry is separate from assignment. A group’s tags are not copied to its children by Swiss.
+- `flagged: boolean` is the task’s own flag. `effectiveFlagged: boolean` includes inherited flags.
+- `plannedDate: string | null` is a direct planning preference. Only `effectiveDeferDate` and `effectiveDueDate` represent inherited or direct scheduling constraints. All three are UTC ISO 8601 instants ending in `Z`, null when unset. Convert to the planner’s time zone before grouping by day.
+- `repeat` is null for no direct rule, even if a parent repeats. Otherwise it contains the OmniFocus rule string `rule`, `schedule` (`regularly` or `fromCompletion`), `anchor` (`deferDate`, `dueDate` or `plannedDate`) and boolean `catchUp`. Only the current occurrence appears.
+- All these fields are required. Treat a failed call, missing fields or an older response as unavailable. Swiss rejects malformed results, including missing tag references, duplicate tag IDs and cycles. A configured ID absent from a successful inventory is missing. A present ID can legitimately match zero rows.
+
+For example, in Executor with a configured `tagId`, keep the whole snapshot and derive matching IDs separately.
+
+```ts
+const result = await tools.swiss.org.swiss.omnifocus_schedule_snapshot({})
+if (!result.ok) {
+  throw new Error(result.error.message)
+}
+const snapshot = result.data.structuredContent
+if (!Array.isArray(snapshot.tags)) {
+  throw new Error('Tag inventory unavailable')
+}
+const parents = new Map(snapshot.tags.map((t) => [t.id, t.parentId] as const))
+if (!parents.has(tagId)) {
+  throw new Error('Configured tag is missing')
+}
+const matches = (id: string): boolean => {
+  const parent = parents.get(id)
+  if (parent === undefined) {
+    throw new Error('Incomplete tag hierarchy')
+  }
+  return id === tagId || (parent !== null && matches(parent))
+}
+const matchingIds = snapshot.tasks
+  .filter((t) => t.tagIds.some(matches))
+  .map((t) => t.id)
+return { snapshot, matchingIds }
+```
 
 ## Slack
 
