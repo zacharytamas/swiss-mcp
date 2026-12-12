@@ -63,7 +63,8 @@ Measured on Due 26.4.4:
 | `omnifocus_create_project` | Make an active project, top-level or in an existing `folder`, with a `note`; an open one already there is returned with `created: false` |
 | `omnifocus_create_task` | Add a task to a `project`, or to the Inbox without one (`name`, `note`, `tags`, `deferDate`, `dueDate`, `repeat`) |
 | `omnifocus_update_task` | Change a task by `id`; leave a field out to keep it; `project` moves it; `clear` removes a date, the repeat or the project (to the Inbox) |
-| `omnifocus_complete_tasks` | Complete one or more tasks, or with `skip` drop just an occurrence; a repeating task needs the `deferDate` you saw; all or nothing |
+| `omnifocus_complete_scheduled_task` | Complete one action by `id` and `completionToken` from the displayed schedule, including actions in repeating projects |
+| `omnifocus_complete_tasks` | Complete one or more tasks, or with `skip` drop just an occurrence; a repeating task needs its direct `deferDate` (possibly null); all or nothing |
 | `omnifocus_drop_tasks` | Drop one or more tasks by `ids`, every occurrence of a repeating one; a completed task stays completed; all or nothing |
 
 ### How it works
@@ -72,7 +73,7 @@ The server runs `osascript -l JavaScript`, which hands an OmniJS program to Omni
 
 A perspective's tasks are worked out in `src/perspectives.ts`. One call reads every remaining task, the tags, and each custom perspective's filter rules, and the rules are evaluated the way OmniFocus does: a tag also matches the tags nested under it, and a rule whose tags were all deleted is ignored.
 
-What a task means is left to OmniFocus. `status` is OmniFocus's own task status. A date without a time gets the default start or due time from OmniFocus's settings. A repeat is an OmniFocus repetition rule, and any field you leave out gets OmniFocus's default. Completing a repeating task twice moves it on twice, so `omnifocus_complete_tasks` takes the `deferDate` you saw for a repeating task and changes nothing if the task has moved on since. It checks every task before completing any, so a refused call changes nothing, and `omnifocus_drop_tasks` does the same before dropping any. No tool creates folders or perspectives, and none deletes anything; dropping keeps the task in OmniFocus. `omnifocus_create_task` never creates the tags or project it is given; a name that doesn't exist is an error, so a typo can't make a stray tag.
+What a task means is left to OmniFocus. `status` is OmniFocus's own task status. A date without a time gets the default start or due time from OmniFocus's settings. A repeat is an OmniFocus repetition rule, and any field you leave out gets OmniFocus's default. Both `omnifocus_complete_tasks` and `omnifocus_drop_tasks` check every task before changing any. No tool creates folders or perspectives, and none deletes anything; dropping keeps the task in OmniFocus. `omnifocus_create_task` never creates the tags or project it is given; a name that doesn't exist is an error, so a typo can't make a stray tag.
 
 ### Return a list after completing tasks
 
@@ -120,9 +121,22 @@ Measured on OmniFocus 4.9.3:
 - `omnifocus_perspective_tasks` lists tasks in database order (Inbox first), not in the perspective's sort order, and without its grouping.
 - Only these perspective rules are evaluated: availability (available or remaining), has any or all of some tags, has no children, has a defer date, nested all/any/none groups, and disabled rules. A perspective with any other rule is unsupported, and so is one that could show completed or dropped items (such as the Completed and Changed perspectives). `omnifocus_list_perspectives` says why.
 - Perspectives are read-only by design. No tool creates or edits one, and built-in perspectives such as Forecast aren't available.
-- `omnifocus_complete_tasks` tells occurrences apart by `deferDate`, so for a repeating task without a defer date it can't stop a second completion.
+- Completing or skipping a repeating task can advance it again on retry. See [Repeating tasks in a planner](#repeating-tasks-in-a-planner).
 - A task's tags must already exist; `omnifocus_create_tag` makes new ones. A tag is given by its id, by its full path or by a name only one tag has.
 - A task's project must already exist; `omnifocus_create_project` makes new ones. Projects are given the same way, by id, by full path (folders first) or by a name only one project has. A completed or dropped project takes no tasks: OmniFocus would reopen a completed one, and a task added to a dropped one is dropped. An on-hold project takes them, and they are Blocked.
+
+### Repeating tasks in a planner
+
+Keep the opaque `completionToken` from the schedule snapshot with the action the user saw. On a tap, call `omnifocus_complete_scheduled_task({ id, completionToken })` once. It checks the open action and completes it in the same OmniFocus script. The result contains the requested ID and an `outcome`.
+
+- `completed` means OmniFocus confirmed completion. Refresh the schedule.
+- `changed` means the precondition failed and nothing was written. Refresh and let the user check the new task.
+- After an error or timeout, read again. Never retry the write automatically or substitute a freshly read token.
+- A null token means the action has no modification timestamp, a repeating task or ancestor lacks a direct date, or the row represents a group. Offer a link to the current task in OmniFocus using `"omnifocus:///task/" + encodeURIComponent(id)`.
+
+OmniFocus [completes a clone](https://omni-automation.com/omnifocus/task.html) and can leave the same ID open. The token compares the action’s modification timestamp, its own and its ancestors’ IDs, direct dates and repeat settings. A parent’s timestamp changes when a sibling finishes, so that timestamp is excluded. On OmniFocus 4.10.1, completed and skipped copies also had numeric ID suffixes. Swiss includes the highest observed suffix as extra evidence. The format is undocumented. Undo can restore a previous state, and changes on another device may still be waiting to sync. An identical local state cannot distinguish every occurrence.
+
+The older `omnifocus_complete_tasks` command compares a direct `deferDate` at local minute precision for repeats. That date can be null or recur. Never substitute an inherited `effectiveDeferDate` or use the older command as a fallback for a guarded write.
 
 ### Planning with one OmniFocus read
 

@@ -23,6 +23,8 @@ import {
 import type { OmniFocusError } from './omnifocus-errors.ts'
 import {
   CompleteResults,
+  CompleteScheduledTaskParams,
+  ScheduledCompletion,
   CompleteTasksParams,
   CompleteTasksResponse,
   CreatedProject,
@@ -50,6 +52,7 @@ import {
 } from './omnifocus-schema.ts'
 import type { ReturnedList, ReturnListSource } from './omnifocus-schema.ts'
 import {
+  completeScheduledTask,
   completeTasks,
   createProject,
   createTag,
@@ -233,7 +236,7 @@ export const OmniFocusToolkit = Toolkit.make(
   ),
   omnifocusTool(
     'omnifocus_schedule_snapshot',
-    "Every remaining OmniFocus action, for planning when to do what: Inbox, deferred, blocked and on-hold ones included, each once, in database order, with no cap. Projects themselves are not listed. tagIds are direct. tags lists every tag by id and parentId (null at roots), even unused ones. Check the configured ID exists, then follow parentId from each direct tag to match nested tags. projectId is null in the Inbox. flagged, plannedDate and repeat are direct. effectiveFlagged includes inherited flags. plannedDate is a preference only. Dates are UTC ISO 8601 instants. Unset dates, repeat and estimatedMinutes are null. effectiveDeferDate and effectiveDueDate include dates inherited from the action group or project. predecessorIds are direct edges from the structure of sequential projects and action groups only: a task waits for the remaining task just before it, or, when it is first, for whatever its group waits for, and an action group waits for the tasks inside it that finish it. availability is OmniFocus's current Blocked status, with reasons: deferred, predecessor (an action group is blocked while tasks inside it remain), onHold, or unknown when none of those explains it. trackedTaskIds are looked up in tracked as open, completed, dropped or notFound and do not narrow tasks. The snapshot is whole or the call fails.",
+    "Every remaining OmniFocus action, for planning when to do what: Inbox, deferred, blocked and on-hold ones included, each once, in database order, with no cap. Projects themselves are not listed. tagIds are direct. tags lists every tag by id and parentId (null at roots), even unused ones. Check the configured ID exists, then follow parentId from each direct tag to match nested tags. projectId is null in the Inbox. flagged, plannedDate and repeat are direct. effectiveFlagged includes inherited flags. plannedDate is a preference only. Dates are UTC ISO 8601 instants. Unset dates, repeat and estimatedMinutes are null. effectiveDeferDate and effectiveDueDate include dates inherited from the action group or project. Never use effectiveDeferDate for completion. For conditional completion, keep completionToken with the displayed action and send it to omnifocus_complete_scheduled_task. Null means unavailable. predecessorIds are direct edges from the structure of sequential projects and action groups only: a task waits for the remaining task just before it, or, when it is first, for whatever its group waits for, and an action group waits for the tasks inside it that finish it. availability is OmniFocus's current Blocked status, with reasons: deferred, predecessor (an action group is blocked while tasks inside it remain), onHold, or unknown when none of those explains it. trackedTaskIds are looked up in tracked as open, completed, dropped or notFound and do not narrow tasks. The snapshot is whole or the call fails.",
     ScheduleSnapshotParams,
     ScheduleSnapshot,
     'reads'
@@ -281,8 +284,15 @@ export const OmniFocusToolkit = Toolkit.make(
     'changes'
   ),
   omnifocusTool(
+    'omnifocus_complete_scheduled_task',
+    'Complete one open action only if it still matches the schedule snapshot the user saw. Send its id and completionToken. A changed outcome made no write. Refresh the schedule and ask the user to check it. Never automatically retry an uncertain completion.',
+    CompleteScheduledTaskParams,
+    ScheduledCompletion,
+    'changes'
+  ),
+  omnifocusTool(
     'omnifocus_complete_tasks',
-    "Complete one or more OmniFocus tasks, or with skip drop just the current occurrence of a repeating one. Every task is checked before any changes: if one can't be completed, nothing changes and the error names each one that can't. A repeating task needs the deferDate a tool last returned for it, so an occurrence that has moved on since (completed on another device, or by an earlier call) is refused rather than completing the next one. That check only looks at deferDate, so it can't tell apart occurrences of a repeating task that has no defer date. A task that does not repeat needs no deferDate, and completing it again changes nothing. Don't list a task twice, or with a group or project it is inside, since completing it can complete that too. Optional returnList reads a perspective, project or tag after completion, at most 100 tasks with omitted counting the rest. The read is separate, not atomic with completion. A list failure retains the completion results; retry only the read.",
+    "Complete one or more OmniFocus tasks, or with skip drop just the current occurrence of a repeating one. Every task is checked before any changes: if one can't be completed, nothing changes and the error names each one that can't. For a repeating task, supply its direct deferDate (including null), never the snapshot's effectiveDeferDate. A mismatch refuses the batch. The same id and date can match a later occurrence, so never automatically retry completion or skip. If you need to verify a specific occurrence, open the task in OmniFocus. A task that does not repeat needs no deferDate, and completing it again changes nothing. Don't list a task twice, or with a group or project it is inside, since completing it can complete that too. Optional returnList reads a perspective, project or tag after completion, at most 100 tasks with omitted counting the rest. The read is separate, not atomic with completion. A list failure retains the completion results; retry only the read.",
     CompleteTasksParams,
     CompleteTasksResponse,
     'changes'
@@ -447,6 +457,14 @@ export const OmniFocusToolkitLive = OmniFocusToolkit.toLayer(
       omnifocus_update_task: (p) =>
         omnifocus
           .evaluate('update task', program(updateTask, p), TaskResult)
+          .pipe(toFailure),
+      omnifocus_complete_scheduled_task: (p) =>
+        omnifocus
+          .evaluate(
+            'complete scheduled task',
+            program(completeScheduledTask, p),
+            ScheduledCompletion
+          )
           .pipe(toFailure),
       omnifocus_complete_tasks: (p) =>
         Effect.gen(function* omnifocus_complete_tasks() {

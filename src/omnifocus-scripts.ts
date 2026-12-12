@@ -1,4 +1,5 @@
 import type {
+  CompleteScheduledTaskParams,
   CompleteTasksParams,
   CreateProjectParams,
   CreateTagParams,
@@ -58,6 +59,7 @@ interface OFTask {
   name: string
   note: string
   readonly taskStatus: Enum<'Task.Status'>
+  readonly modified: Date | null
   readonly completed: boolean
   deferDate: Date | null
   dueDate: Date | null
@@ -249,6 +251,61 @@ const lib = () => {
           catchUp: rule.catchUpAutomatically,
         }
 
+  // Recent OmniFocus versions give completed and skipped copies IDs like <id>.0.
+  // This is additional evidence when available, never a substitute for the direct dates.
+  const completionState = () => {
+    const copies = new Map<string, number>()
+    const copyId = /^(?<base>.+)\.(?<serial>\d+)$/u
+    for (const t of flattenedTasks) {
+      const match = copyId.exec(t.id.primaryKey)?.groups
+      if (match?.base !== undefined && match.serial !== undefined) {
+        const { base, serial } = match
+        copies.set(base, Math.max(copies.get(base) ?? -1, Number(serial)))
+      }
+    }
+    const tokenFor = (t: OFTask) => {
+      if (!t.modified || t.project || t.children.length > 0) {
+        return null
+      }
+      const chain = []
+      for (let item: OFTask | null = t; item; item = item.parent) {
+        const {
+          deferDate,
+          dueDate,
+          plannedDate,
+          repetitionRule: rule,
+          id,
+        } = item
+        if (rule && !(deferDate || dueDate || plannedDate)) {
+          return null
+        }
+        // Completing a sibling modifies its parent even when the routine hasn't advanced.
+        chain.push([
+          id.primaryKey,
+          deferDate,
+          dueDate,
+          plannedDate,
+          repeat(rule),
+          copies.get(id.primaryKey) ?? null,
+        ])
+      }
+      return JSON.stringify([1, t.modified, chain])
+    }
+
+    // The last step can return the original action, already open in the next
+    // routine. Only a newly completed copy of this same action confirms it.
+    const hasNewCompletion = (id: string) => {
+      const previous = copies.get(id) ?? -1
+      return flattenedTasks.some((t) => {
+        const match = copyId.exec(t.id.primaryKey)?.groups
+        return (
+          match?.base === id && Number(match.serial) > previous && t.completed
+        )
+      })
+    }
+    return { tokenFor, hasNewCompletion }
+  }
+
   const task = (t: OFTask) => ({
     id: t.id.primaryKey,
     name: t.name,
@@ -402,6 +459,7 @@ const lib = () => {
 
   return {
     refusalOf,
+    completionState,
     fail,
     local,
     date,
@@ -640,6 +698,7 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
     }
   }
 
+  const { tokenFor } = omni.completionState()
   const iso = (date: Date | null) => (date === null ? null : date.toISOString())
   return {
     tags: flattenedTags.map(({ id, parent }) => ({
@@ -658,6 +717,7 @@ export const scheduleSnapshot: Script<ScheduleSnapshotParams> = (
           id: t.id.primaryKey,
           name: t.name,
           kind: group ? 'actionGroup' : 'action',
+          completionToken: tokenFor(t),
           tagIds: t.tags.map((tag) => tag.id.primaryKey),
           projectId:
             t.containingProject === null
@@ -888,6 +948,31 @@ export const updateTask: Script<UpdateTaskParams> = (args, omni) => {
     task.repetitionRule = rule
   }
   return { task: omni.task(task) }
+}
+
+// A separate tool ensures an older server cannot ignore a new precondition.
+export const completeScheduledTask: Script<CompleteScheduledTaskParams> = (
+  { id, completionToken },
+  omni
+) => {
+  const task = Task.byIdentifier(id)
+  const state = omni.completionState()
+  if (
+    !task ||
+    task.completed ||
+    task.taskStatus === Task.Status.Dropped ||
+    task.effectiveCompletedDate ||
+    task.effectiveDropDate ||
+    !completionToken ||
+    state.tokenFor(task) !== completionToken
+  ) {
+    return { id, outcome: 'changed' }
+  }
+  const done = task.markComplete()
+  if (!done.completed && !state.hasNewCompletion(id)) {
+    throw new Error('OmniFocus did not confirm completion')
+  }
+  return { id, outcome: 'completed' }
 }
 
 // Completing a repeating task twice moves it on twice (measured on OmniFocus 4.9.3), so for a repeating task the caller
